@@ -225,3 +225,29 @@ test('a remove that throws after the delete went through is still counted', () =
   assert.equal(w.counters().deleted_completed_units, 3);
   assert.equal(w.lastRow()[COMPLETED], 3);
 });
+
+test('counters are found by key, so inserted or reordered rows are harmless', () => {
+  const w = createWorld({ tasks: [done('a', 100), done('b', 99)] });
+  w.run('setAutoDeleteEnabled(true)');
+  w.run('ingestTaskMetrics()');
+  const rows = w.sheet('Counters').rows;
+  rows.splice(1, 0, ['note from me', 'x', '']); // inserted above the counters
+  rows.push(rows.splice(2, 1)[0]); // and one counter moved to the bottom
+  const before = JSON.stringify(w.counters());
+  w.tasks.push(done('c', 98));
+  w.run('ingestTaskMetrics()');
+  assert.equal(w.counters().deleted_task_count, 3);
+  assert.equal(w.counters().deleted_completed_units, 3);
+  assert.notEqual(JSON.stringify(w.counters()), before);
+  assert.equal(w.sheet('Counters').rows.filter((r) => r[0] === 'deleted_task_count').length, 1);
+});
+
+test('a missing or duplicated counter key stops the ingest before deleting', () => {
+  for (const damage of [(rows) => rows.splice(2, 1), (rows) => rows.push([...rows[2]])]) {
+    const w = createWorld({ tasks: [done('old', 100)] });
+    w.run('setAutoDeleteEnabled(true)');
+    damage(w.run('getOrCreateCountersSheet_()').rows);
+    assert.equal(w.run('ingestTaskMetrics()').success, false);
+    assert.deepEqual(w.removed, []);
+  }
+});

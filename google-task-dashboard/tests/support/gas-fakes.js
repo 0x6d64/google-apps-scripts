@@ -40,6 +40,8 @@ function createSheet(name, parent) {
     name,
     rows,
     failWrites: false,
+    formats: [], // setNumberFormat calls, in order
+    writes: 0, // setValues calls so far
     getName: () => sheet.name,
     setName: (newName) => { sheet.name = newName; },
     getParent: () => parent,
@@ -65,11 +67,16 @@ function createSheet(name, parent) {
       }
       rows.splice(start - 1, count);
     },
-    getRange: (row, col, numRows, numCols) => ({
+    getRange: (row, col, numRows = 1, numCols = 1) => ({
+      setNumberFormat: (format) => {
+        sheet.formats.push({ col, numRows, format, writesBefore: sheet.writes });
+      },
+      getValue: () => (rows[row - 1] || [])[col - 1] ?? '',
       getValues: () => Array.from({ length: numRows }, (_, i) =>
         Array.from({ length: numCols }, (_, j) => (rows[row - 1 + i] || [])[col - 1 + j] ?? '')),
       setValues: (values) => {
         if (sheet.failWrites) throw new Error('write failed');
+        sheet.writes++;
         values.forEach((v, i) => {
           rows[row - 1 + i] = rows[row - 1 + i] || [];
           v.forEach((x, j) => { rows[row - 1 + i][col - 1 + j] = x; });

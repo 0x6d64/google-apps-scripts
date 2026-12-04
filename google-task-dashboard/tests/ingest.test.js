@@ -70,3 +70,27 @@ test('a configured spreadsheet that fails to open is not replaced', () => {
   assert.equal(w.created, 0);
   assert.equal(w.props.SPREADSHEET_ID, 'existing');
 });
+
+test('top overdue text columns are formatted as text before the values are written', () => {
+  const w = createWorld({
+    tasks: [{ id: 'f', title: '=HYPERLINK("http://x","y")', status: 'needsAction',
+      due: '2026-06-10T00:00:00.000Z' }]
+  });
+  assert.equal(w.run('ingestTaskMetrics()').success, true);
+  const top = w.sheet('Top Overdue');
+  const formatted = top.formats.filter((f) => f.format === '@').map((f) => f.col).sort();
+  assert.deepEqual(formatted, [1, 2, 3, 4, 5, 8]);
+  // Metrics wrote earlier; the formats must come before the Top Overdue values.
+  assert.ok(top.formats.every((f) => f.writesBefore === 0 || f.writesBefore === top.writes - 1));
+});
+
+test('top overdue display returns plain text even when a cell holds a Date', () => {
+  const w = createWorld({
+    tasks: [{ id: 't', title: '3/4', status: 'needsAction', due: '2026-06-10T00:00:00.000Z' }]
+  });
+  w.run('ingestTaskMetrics()');
+  w.sheet('Top Overdue').rows[1][4] = w.run('new Date(Date.UTC(2026, 5, 10))');
+  const [task] = w.run('getTopOverdueTasksForDisplay_()');
+  assert.equal(task.dueDate, '2026-06-10');
+  assert.equal(task.title, '3/4');
+});

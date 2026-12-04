@@ -25,6 +25,8 @@ const DELETE_MAX_PER_RUN = 50;
 // Apps Script kills runs after 6 minutes; stop deleting well before that.
 const DELETE_START_LIMIT_MS = 3.5 * 60 * 1000;
 const DELETE_STOP_LIMIT_MS = 4.5 * 60 * 1000;
+// Top Overdue columns that hold text: ids, list name, title, due date, parent.
+const TOP_OVERDUE_TEXT_COLUMNS = [1, 2, 3, 4, 5, 8];
 const COUNTERS_SHEET_NAME = 'Counters';
 const COUNTERS_HEADERS = ['key', 'value', 'updated_at'];
 const COUNTER_KEYS = [
@@ -469,20 +471,39 @@ function getOrCreateCountersSheet_() {
 }
 
 /**
- * Reads the counters. Missing keys count as 0. An unreadable value throws,
+ * Maps each counter key to its row. Rows are found by key, so inserted or
+ * reordered rows do not matter. A missing or duplicated key throws: guessing
+ * would silently change `completed`.
+ * @return {Object} Row number by key
+ */
+function findCounterRows_(sheet) {
+  const rowsByKey = {};
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, 1).getValues().forEach(([key], i) => {
+      if (COUNTER_KEYS.indexOf(key) === -1) return;
+      if (rowsByKey[key]) throw new Error('Counters sheet: duplicate key ' + key);
+      rowsByKey[key] = i + 2;
+    });
+  }
+  COUNTER_KEYS.forEach(key => {
+    if (!rowsByKey[key]) throw new Error('Counters sheet: missing key ' + key);
+  });
+  return rowsByKey;
+}
+
+/**
+ * Reads the counters. A missing, duplicated or unreadable entry throws,
  * because treating it as 0 would silently lower `completed`.
  * @return {Object} Counter values by key
  */
 function readCounters_() {
   const sheet = getOrCreateCountersSheet_();
+  const rowsByKey = findCounterRows_(sheet);
   const counters = {};
-  COUNTER_KEYS.forEach(key => { counters[key] = 0; });
 
-  const lastRow = sheet.getLastRow();
-  if (lastRow <= 1) return counters;
-
-  sheet.getRange(2, 1, lastRow - 1, 2).getValues().forEach(([key, value]) => {
-    if (COUNTER_KEYS.indexOf(key) === -1) return;
+  COUNTER_KEYS.forEach(key => {
+    const value = sheet.getRange(rowsByKey[key], 2).getValue();
     if (value === '' || !isFinite(Number(value)) || Number(value) < 0) {
       throw new Error('Counters sheet: invalid value for ' + key + ': "' + value + '"');
     }
@@ -493,13 +514,16 @@ function readCounters_() {
 }
 
 /**
- * Writes all counters in one call and flushes immediately.
+ * Writes all counters, each into the row of its key, and flushes immediately.
  * @param {Object} counters - Counter values by key
  * @param {Date} now
  */
 function writeCounters_(counters, now) {
-  const rows = COUNTER_KEYS.map(key => [key, counters[key], now.toISOString()]);
-  getOrCreateCountersSheet_().getRange(2, 1, rows.length, COUNTERS_HEADERS.length).setValues(rows);
+  const sheet = getOrCreateCountersSheet_();
+  const rowsByKey = findCounterRows_(sheet);
+  COUNTER_KEYS.forEach(key => {
+    sheet.getRange(rowsByKey[key], 2, 1, 2).setValues([[counters[key], now.toISOString()]]);
+  });
   SpreadsheetApp.flush();
 }
 
@@ -763,6 +787,11 @@ function updateTopOverdueSheet_(topOverdueTasks) {
     if (sheet.getMaxRows() < requiredRows) {
       sheet.insertRowsAfter(sheet.getMaxRows(), requiredRows - sheet.getMaxRows());
     }
+    // Text columns are stored as plain text. Otherwise a title starting with "=" becomes a
+    // formula and one like "3/4" becomes a date.
+    TOP_OVERDUE_TEXT_COLUMNS.forEach(column => {
+      sheet.getRange(2, column, rows.length, 1).setNumberFormat('@');
+    });
     sheet.getRange(2, 1, rows.length, columnCount).setValues(rows);
   }
 }
@@ -866,14 +895,17 @@ function getTopOverdueTasksForDisplay_() {
       if (!row || !row[0]) continue;
 
       tasks.push({
-        taskId: row[0] || '',
-        taskListId: row[1] || '',
-        taskListName: row[2] || '',
-        title: row[3] || '',
-        dueDate: row[4] || '',
+        taskId: String(row[0]),
+        taskListId: String(row[1] || ''),
+        taskListName: String(row[2] || ''),
+        title: String(row[3] || ''),
+        // Older rows may hold a real date; the page needs a plain value.
+        dueDate: row[4] instanceof Date
+          ? Utilities.formatDate(row[4], getTimezone_(), 'yyyy-MM-dd')
+          : String(row[4] || ''),
         overdueDuration: isNaN(Number(row[5])) ? 0 : Number(row[5]),
         severity: isNaN(Number(row[6])) ? 0 : Number(row[6]),
-        parent: row[7] || ''
+        parent: String(row[7] || '')
       });
     }
 

@@ -98,7 +98,8 @@ call any function without that suffix. A test checks this list.
 - Stops early to stay within the Apps Script 6-minute limit
 - `Counters` sheet (`key, value, updated_at`): `deleted_completed_units` and
   `deleted_subtask_units` (priority-weighted), `deleted_task_count`,
-  `last_run_deleted_count`. An unreadable value stops the ingest
+  `last_run_deleted_count`. Rows are found by key. A missing, duplicated or unreadable
+  entry stops the ingest
 - Snapshots store `completed = present + deleted_completed_units` (same for
   `subtasks_completed`), so completion statistics survive deletion
 - Counters are written before the snapshot. If a run dies between deleting and
