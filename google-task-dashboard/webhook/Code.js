@@ -544,17 +544,43 @@ function selectTasksToDelete(candidates, childCounts, max) {
 }
 
 /**
- * Deletes the selected old tasks and accumulates every candidate that remains.
+ * True when Google no longer has the task (used after a remove call threw).
+ * Any other error means we do not know, so the task counts as still present.
+ */
+function isTaskGone(listId, taskId) {
+  try {
+    const task = Tasks.Tasks.get(listId, taskId);
+    return !task || task.deleted === true;
+  } catch (err) {
+    return /not found|404/i.test(String(err));
+  }
+}
+
+/**
+ * Deletes old completed tasks and accumulates every candidate that remains.
+ * The scan can be minutes old and the user may have edited tasks since, so the
+ * selection is made again from a fresh scan. Only tasks that were candidates in
+ * both scans are deleted.
  * @return {Object} {count, units, subtaskUnits} actually deleted
  */
-function deleteOldTasks(acc, scan, startMs) {
+function deleteOldTasks(acc, scan, startMs, cutoffDate) {
   const deleted = { count: 0, units: 0, subtaskUnits: 0 };
   const removed = new Set();
-  const childrenLeft = Object.assign({}, scan.childCounts);
+  let selected = [];
+  let childrenLeft = {};
 
-  const selected = Date.now() - startMs < DELETE_START_LIMIT_MS
-    ? selectTasksToDelete(scan.candidates, scan.childCounts, DELETE_MAX_PER_RUN)
-    : [];
+  if (scan.candidates.length > 0 && Date.now() - startMs < DELETE_START_LIMIT_MS) {
+    const fresh = scanTasks(newMetricsAccumulator(new Date()), cutoffDate);
+    if (fresh.complete) {
+      const keyOf = item => item.listId + '/' + item.task.id;
+      const scanned = new Set(scan.candidates.map(keyOf));
+      const stillOld = fresh.candidates.filter(item => scanned.has(keyOf(item)));
+      selected = selectTasksToDelete(stillOld, fresh.childCounts, DELETE_MAX_PER_RUN);
+      childrenLeft = Object.assign({}, fresh.childCounts);
+    } else {
+      Logger.log('Fresh scan before deleting was incomplete; deleting nothing this run.');
+    }
+  }
 
   for (let i = 0; i < selected.length; i++) {
     if (Date.now() - startMs > DELETE_STOP_LIMIT_MS) break;
@@ -566,10 +592,12 @@ function deleteOldTasks(acc, scan, startMs) {
       Tasks.Tasks.remove(item.listId, item.task.id);
     } catch (err) {
       Logger.log('Failed to delete task ' + item.task.id + ': ' + err);
-      continue;
+      // The call can throw after Google deleted the task (timeout). Counting it
+      // as present would lower `completed` for good.
+      if (!isTaskGone(item.listId, item.task.id)) continue;
     }
 
-    removed.add(item);
+    removed.add(item.listId + '/' + item.task.id);
     const weight = getTaskWeight(item.task.title);
     deleted.count++;
     deleted.units += weight;
@@ -580,7 +608,7 @@ function deleteOldTasks(acc, scan, startMs) {
   }
 
   scan.candidates
-    .filter(item => !removed.has(item))
+    .filter(item => !removed.has(item.listId + '/' + item.task.id))
     .forEach(item => accumulateTask(acc, item.task, item.listId, item.listTitle));
 
   return deleted;
@@ -617,7 +645,7 @@ function ingestTaskMetricsInternal(options) {
 
   let deletedThisRun = 0;
   if (deleting) {
-    const deleted = deleteOldTasks(acc, scan, startMs);
+    const deleted = deleteOldTasks(acc, scan, startMs, getDeleteCutoff(now));
     deletedThisRun = deleted.count;
 
     if (deleted.count > 0 || counters.last_run_deleted_count > 0) {

@@ -193,3 +193,35 @@ test('a repeated page token fails the scan instead of looping forever', () => {
   assert.equal(w.run('ingestTaskMetrics()').success, false);
   assert.deepEqual(w.removed, []);
 });
+
+test('a subtask added during the run keeps its parent', () => {
+  const w = createWorld({ tasks: [done('p', 100)] });
+  let lists = 0;
+  w.onList = () => {
+    if (++lists === 2) w.tasks.push(open('late', { parent: 'p' }));
+  };
+  w.run('setAutoDeleteEnabled(true)');
+  w.run('ingestTaskMetrics()');
+  assert.deepEqual(w.removed, []);
+});
+
+test('a task un-completed during the run is not deleted', () => {
+  const w = createWorld({ tasks: [done('x', 100), done('y', 90)] });
+  let lists = 0;
+  w.onList = () => {
+    if (++lists === 2) w.tasks[0] = open('x');
+  };
+  w.run('setAutoDeleteEnabled(true)');
+  w.run('ingestTaskMetrics()');
+  assert.deepEqual(w.removed, ['y']);
+});
+
+test('a remove that throws after the delete went through is still counted', () => {
+  const w = createWorld({ tasks: [done('gone', 100, { title: '!! gone' })] });
+  w.failRemoveAfterDelete.add('gone');
+  w.run('setAutoDeleteEnabled(true)');
+  w.run('ingestTaskMetrics()');
+  assert.equal(w.counters().deleted_task_count, 1);
+  assert.equal(w.counters().deleted_completed_units, 3);
+  assert.equal(w.lastRow()[COMPLETED], 3);
+});

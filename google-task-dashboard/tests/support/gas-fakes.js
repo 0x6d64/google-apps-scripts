@@ -117,6 +117,7 @@ function createWorld(options = {}) {
     props,
     removed: [],
     failRemove: new Set(),
+    failRemoveAfterDelete: new Set(), // deleted for real, but the call still throws
     failList: false,
     onList: null,
     pageOverride: null,
@@ -179,11 +180,17 @@ function createWorld(options = {}) {
           if (end < w.tasks.length) page.nextPageToken = String(end);
           return page;
         },
+        get: (listId, id) => {
+          const task = w.tasks.find((t) => t.id === id);
+          if (!task) throw new Error('API call to tasks.tasks.get failed with error: Not Found');
+          return task;
+        },
         remove: (listId, id) => {
           if (w.onRemove) w.onRemove(id);
           if (w.failRemove.has(id)) throw new Error('remove failed');
           w.removed.push(id);
           w.tasks = w.tasks.filter((t) => t.id !== id);
+          if (w.failRemoveAfterDelete.has(id)) throw new Error('timeout after delete');
         }
       }
     }
