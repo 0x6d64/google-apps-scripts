@@ -1,0 +1,64 @@
+'use strict';
+// Snapshot ingest into an empty sheet and into a newly created spreadsheet.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { FIXED_NOW, createWorld } = require('./support/gas-fakes');
+
+const METRICS_HEADERS = ['timestamp', 'open', 'completed', 'overdue', 'overdue_severity',
+  'subtasks_open', 'subtasks_completed'];
+const TOP_OVERDUE_HEADERS = ['taskId', 'taskListId', 'taskListName', 'title', 'dueDate',
+  'overdueDuration', 'severity', 'parent'];
+
+// Clock: 2026-06-15 12:00 UTC. A task due 2026-06-10 is overdue since 21:00 that day.
+const TASKS = [
+  { id: 'late', title: '! late', status: 'needsAction', due: '2026-06-10T00:00:00.000Z' },
+  { id: 'sub', title: 'sub', status: 'needsAction', parent: 'late' },
+  { id: 'far', title: 'far', status: 'needsAction', due: '2027-06-01T00:00:00.000Z' },
+  { id: 'gone', title: 'gone', status: 'completed', deleted: true },
+  { id: 'fin', title: 'fin', status: 'completed', parent: 'late' }
+];
+
+function assertSnapshot(w) {
+  const rows = w.metricsRows();
+  assert.deepEqual(rows[0], METRICS_HEADERS);
+  assert.equal(rows.length, 2);
+  // open 2+1, completed 1, overdue 2, severity 2 * sqrt(4.625 days), subtasks 1 / 1
+  assert.deepEqual(rows[1], [new Date(FIXED_NOW).toISOString(), 3, 1, 2, 4.3, 1, 1]);
+
+  const top = w.sheet('Top Overdue').rows;
+  assert.deepEqual(top[0], TOP_OVERDUE_HEADERS);
+  assert.deepEqual(top[1],
+    ['late', 'L', 'List', '! late', '2026-06-10T00:00:00.000Z', 4.63, 4.3, '']);
+  assert.equal(top.length, 2);
+}
+
+test('ingest into an empty Metrics sheet writes headers, then the snapshot', () => {
+  const w = createWorld({ tasks: TASKS });
+  const result = w.run('ingestTaskMetrics()');
+  assert.equal(result.success, true);
+  assert.equal(result.result.deletedThisRun, 0);
+  assertSnapshot(w);
+});
+
+test('ingest without a configured spreadsheet creates and registers one', () => {
+  const w = createWorld({ tasks: TASKS, withSpreadsheet: false });
+  assert.equal(w.run('ingestTaskMetrics()').success, true);
+  assert.equal(w.created, 1);
+  assert.equal(w.props.SPREADSHEET_ID, 'created-1');
+  assert.equal(w.spreadsheet.sheets[0].name, 'Metrics');
+  assertSnapshot(w);
+
+  w.run('ingestTaskMetrics()');
+  assert.equal(w.created, 1, 'second ingest reuses the spreadsheet');
+  assert.equal(w.metricsRows().length, 3);
+});
+
+test('stale top overdue rows are cleared on the next ingest', () => {
+  const w = createWorld({ tasks: TASKS });
+  w.run('ingestTaskMetrics()');
+  w.tasks = w.tasks.filter((t) => t.id !== 'late');
+  w.run('ingestTaskMetrics()');
+  const top = w.sheet('Top Overdue');
+  assert.equal(top.getLastRow(), 1);
+  assert.equal(w.run('getTopOverdueTasksForDisplay()').length, 0);
+});

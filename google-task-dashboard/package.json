@@ -1,0 +1,11 @@
+{
+  "name": "google-task-dashboard",
+  "private": true,
+  "description": "Tests for the Google Tasks dashboard Apps Script project",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.js\""
+  }
+}

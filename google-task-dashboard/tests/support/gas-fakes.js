@@ -1,0 +1,206 @@
+'use strict';
+// In-memory fakes for the Apps Script services used by webhook/Code.js.
+// Code.js runs unchanged inside a node:vm context with these fakes as globals.
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const CODE_PATH = path.join(__dirname, '..', '..', 'webhook', 'Code.js');
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+// On a 3-hour boundary, so downsampling buckets in tests are predictable.
+const FIXED_NOW = Date.UTC(2026, 5, 15, 12, 0, 0);
+
+/**
+ * A Date replacement whose "now" only moves when the test says so.
+ */
+function createClock(startMs = FIXED_NOW) {
+  let current = startMs;
+  class FakeDate extends Date {
+    constructor(...args) {
+      if (args.length === 0) super(current);
+      else super(...args);
+    }
+
+    static now() {
+      return current;
+    }
+  }
+  return {
+    Date: FakeDate,
+    now: () => current,
+    advance: (ms) => { current += ms; }
+  };
+}
+
+function createSheet(name, parent) {
+  const rows = [];
+  const sheet = {
+    name,
+    rows,
+    failWrites: false,
+    getName: () => sheet.name,
+    setName: (newName) => { sheet.name = newName; },
+    getParent: () => parent,
+    appendRow: (row) => { rows.push([...row]); },
+    setFrozenRows: () => {},
+    getLastRow: () => {
+      for (let i = rows.length; i > 0; i--) {
+        if (rows[i - 1].some((v) => v !== '')) return i;
+      }
+      return 0;
+    },
+    getLastColumn: () => Math.max(0, ...rows.map((r) => r.length)),
+    getMaxRows: () => Math.max(1000, rows.length),
+    insertRowsAfter: () => {},
+    deleteRow: (rowNumber) => {
+      if (rowNumber < 1 || rowNumber > rows.length) {
+        throw new Error('deleteRow out of range: ' + rowNumber);
+      }
+      rows.splice(rowNumber - 1, 1);
+    },
+    getRange: (row, col, numRows, numCols) => ({
+      getValues: () => Array.from({ length: numRows }, (_, i) =>
+        Array.from({ length: numCols }, (_, j) => (rows[row - 1 + i] || [])[col - 1 + j] ?? '')),
+      setValues: (values) => {
+        if (sheet.failWrites) throw new Error('write failed');
+        values.forEach((v, i) => {
+          rows[row - 1 + i] = rows[row - 1 + i] || [];
+          v.forEach((x, j) => { rows[row - 1 + i][col - 1 + j] = x; });
+        });
+      },
+      clearContent: () => {
+        for (let i = 0; i < numRows; i++) {
+          const target = rows[row - 1 + i];
+          if (!target) continue;
+          for (let j = 0; j < numCols; j++) target[col - 1 + j] = '';
+        }
+      }
+    })
+  };
+  return sheet;
+}
+
+function createSpreadsheet(id, firstSheetName) {
+  const spreadsheet = {
+    id,
+    sheets: [],
+    getId: () => id,
+    getUrl: () => 'https://example.invalid/' + id,
+    getSheetByName: (n) => spreadsheet.sheets.find((s) => s.name === n) || null,
+    getActiveSheet: () => spreadsheet.sheets[0],
+    insertSheet: (n) => {
+      const sheet = createSheet(n, spreadsheet);
+      spreadsheet.sheets.push(sheet);
+      return sheet;
+    }
+  };
+  spreadsheet.insertSheet(firstSheetName);
+  return spreadsheet;
+}
+
+/**
+ * Loads Code.js against fresh fakes.
+ * @param {Object} [options]
+ * @param {Array<Object>} [options.tasks] - Tasks in the single task list 'L'
+ * @param {boolean} [options.withSpreadsheet=true] - false: no SPREADSHEET_ID configured
+ * @param {Array<Array<any>>} [options.metricsRows] - Initial Metrics sheet rows
+ * @param {Object} [options.clock] - From createClock(); defaults to FIXED_NOW
+ */
+function createWorld(options = {}) {
+  const clock = options.clock || createClock();
+  const props = { AUTO_SYNC_ENABLED: 'true' };
+  const w = {
+    clock,
+    tasks: (options.tasks || []).slice(),
+    props,
+    removed: [],
+    failRemove: new Set(),
+    failList: false,
+    onList: null,
+    onRemove: null,
+    logs: [],
+    spreadsheet: null,
+    created: 0
+  };
+
+  if (options.withSpreadsheet !== false) {
+    w.spreadsheet = createSpreadsheet('existing', 'Metrics');
+    props.SPREADSHEET_ID = 'existing';
+    (options.metricsRows || []).forEach((r) => w.spreadsheet.sheets[0].appendRow(r));
+  }
+
+  const ctx = {
+    Date: clock.Date,
+    Math, JSON, Object, Set, Number, String, Array, Error, isFinite, isNaN, parseInt,
+    Logger: { log: (msg) => w.logs.push(String(msg)) },
+    SpreadsheetApp: {
+      openById: (id) => {
+        if (!w.spreadsheet || w.spreadsheet.id !== id) throw new Error('not found: ' + id);
+        return w.spreadsheet;
+      },
+      create: () => {
+        w.created++;
+        w.spreadsheet = createSpreadsheet('created-' + w.created, 'Sheet1');
+        return w.spreadsheet;
+      },
+      flush: () => {}
+    },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k) => (k in props ? props[k] : null),
+        setProperty: (k, v) => { props[k] = v; }
+      })
+    },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    Session: { getScriptTimeZone: () => 'UTC' },
+    // Only the patterns Code.js uses; the timezone is always treated as UTC.
+    Utilities: {
+      formatDate: (d, tz, pattern) => {
+        const iso = d.toISOString();
+        if (pattern === 'HH:mm') return iso.slice(11, 16);
+        if (pattern === 'yyyy-MM-dd') return iso.slice(0, 10);
+        throw new Error('Unsupported pattern in fake: ' + pattern);
+      }
+    },
+    ScriptApp: { getProjectTriggers: () => [] },
+    Tasks: {
+      Tasklists: { list: () => ({ items: [{ id: 'L', title: 'List' }] }) },
+      Tasks: {
+        list: (listId, params) => {
+          if (w.onList) w.onList();
+          if (w.failList) throw new Error('list failed');
+          const start = Number(params.pageToken || 0);
+          const end = start + params.maxResults;
+          const page = { items: w.tasks.slice(start, end) };
+          if (end < w.tasks.length) page.nextPageToken = String(end);
+          return page;
+        },
+        remove: (listId, id) => {
+          if (w.onRemove) w.onRemove(id);
+          if (w.failRemove.has(id)) throw new Error('remove failed');
+          w.removed.push(id);
+          w.tasks = w.tasks.filter((t) => t.id !== id);
+        }
+      }
+    }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(CODE_PATH, 'utf8'), ctx, { filename: CODE_PATH });
+
+  w.run = (code) => vm.runInContext(code, ctx);
+  w.sheet = (name) => (w.spreadsheet ? w.spreadsheet.getSheetByName(name) : null);
+  w.metricsRows = () => w.sheet('Metrics').rows;
+  w.lastRow = () => w.metricsRows().at(-1);
+  w.counters = () =>
+    Object.fromEntries((w.sheet('Counters')?.rows || []).slice(1).map((r) => [r[0], r[1]]));
+  return w;
+}
+
+/** ISO timestamp `days` (fractional allowed) before the fixed clock. */
+const ago = (days) => new Date(FIXED_NOW - days * DAY_MS).toISOString();
+
+module.exports = {
+  DAY_MS, HOUR_MS, MINUTE_MS, FIXED_NOW, ago, createClock, createWorld
+};

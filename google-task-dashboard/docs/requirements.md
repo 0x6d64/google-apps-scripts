@@ -213,6 +213,18 @@ auth = sufficient security.
 `python preview/build.py` builds the real frontend with a mocked backend
 into `preview/preview.html`. See `preview/README.md`.
 
+## Tests
+
+Run `npm test` in `google-task-dashboard/` (Node 22 or newer, no dependencies to install).
+
+- Backend tests run the real [`../webhook/Code.js`](../webhook/Code.js) in a `node:vm` context
+  against in-memory fakes of the Apps Script services with a fixed clock
+  ([`../tests/support/gas-fakes.js`](../tests/support/gas-fakes.js)).
+- Frontend tests check that the inline scripts parse and test `calculateMetricForRange` from
+  [`../webhook/Landscape.html`](../webhook/Landscape.html).
+- CI runs the same command on push and pull request
+  ([`../../.github/workflows/tests.yml`](../../.github/workflows/tests.yml)).
+
 ## Deployment
 
 - Deploy with `./deploy.sh`. It stamps the git commit hash (suffix `-dirty` if `webhook/`
