@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <base target="_top">
   <meta charset="utf-8">
@@ -25,14 +25,14 @@
       </div>
 
       <div class="header-actions">
-        <button id="btnAdmin" class="btn btn-secondary" title="Open the Apps Script project editor (admin area).">
-          <span class="btn-icon" aria-hidden="true">⚙️</span> Admin
+        <button id="btnAdmin" class="btn btn-secondary" aria-label="Admin" title="Open the Apps Script project editor (admin area).">
+          <span class="btn-icon" aria-hidden="true">⚙️</span> <span class="btn-label">Admin</span>
         </button>
-        <button id="sheetLink" class="btn btn-secondary" title="Open the Google Spreadsheet in Google Drive to view raw snapshot logs and audit historical rows.">
-          <span class="btn-icon" aria-hidden="true">📊</span> View Sheet
+        <button id="sheetLink" class="btn btn-secondary" aria-label="View Sheet" title="Open the Google Spreadsheet in Google Drive to view raw snapshot logs and audit historical rows.">
+          <span class="btn-icon" aria-hidden="true">📊</span> <span class="btn-label">View Sheet</span>
         </button>
-        <a href="https://calendar.google.com/calendar/u/0/r/tasks" target="_blank" class="btn btn-secondary" title="Open Google Tasks in Google Calendar">
-          <span class="btn-icon" aria-hidden="true">🔗</span> Launch Google Tasks
+        <a href="https://calendar.google.com/calendar/u/0/r/tasks" target="_blank" rel="noopener" class="btn btn-secondary" aria-label="Launch Google Tasks (opens in a new tab)" title="Open Google Tasks in Google Calendar">
+          <span class="btn-icon" aria-hidden="true">🔗</span> <span class="btn-label">Launch Google Tasks</span>
         </a>
         <button id="btnSyncNow" class="btn btn-secondary" title="Immediately fetch real-time task counts across all your Google Task lists, calculate debt metrics, append a new snapshot row to the Google Sheet, and update the charts. If auto-delete is on, old completed tasks are removed.">
           <span class="btn-icon" aria-hidden="true">⚡</span> Ingest From Tasks
@@ -44,7 +44,7 @@
     </header>
 
     <!-- Status / Feedback Toast Banner -->
-    <div id="statusBanner" class="status-banner hidden" role="status"></div>
+    <div id="statusBanner" class="status-banner hidden" role="status" aria-live="polite"></div>
 
     <!-- Top KPI Summary Cards -->
     <section class="cards">
@@ -84,8 +84,8 @@
     <!-- Interactive Filters & Controls Toolbar -->
     <section class="controls-toolbar">
       <div class="control-group">
-        <span class="control-label">Range:</span>
-        <div class="pill-group" id="rangeFilterGroup">
+        <span class="control-label" id="rangeLabel">Range:</span>
+        <div class="pill-group" id="rangeFilterGroup" role="group" aria-labelledby="rangeLabel">
           <button class="pill" data-range="1" aria-pressed="false" title="Filter chart to show snapshots from the past 1 day">1D</button>
           <button class="pill" data-range="3" aria-pressed="false" title="Filter chart to show snapshots from the past 3 days">3D</button>
           <button class="pill" data-range="7" aria-pressed="false" title="Filter chart to show snapshots from the past 7 days">7D</button>
@@ -96,8 +96,8 @@
       </div>
 
       <div class="control-group">
-        <span class="control-label">Series:</span>
-        <div class="pill-group" id="seriesToggleGroup">
+        <span class="control-label" id="seriesLabel">Series:</span>
+        <div class="pill-group" id="seriesToggleGroup" role="group" aria-labelledby="seriesLabel">
           <label class="toggle-pill pill-open" title="Toggle On-Time Open Tasks (stacked line/area)">
             <input type="checkbox" id="toggleOpen" checked> On-Time Open
           </label>
@@ -134,9 +134,9 @@
         <h2>Top Overdue Tasks</h2>
         <span class="panel-badge">Most Pressing</span>
       </div>
-      <div id="topOverdueList" class="overdue-tasks-list">
+      <ol id="topOverdueList" class="overdue-tasks-list">
         <!-- Tasks rendered here -->
-      </div>
+      </ol>
     </section>
 
     <!-- Collapsible Danger Zone for Housekeeping -->
