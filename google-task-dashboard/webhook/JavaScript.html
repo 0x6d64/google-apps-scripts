@@ -1068,8 +1068,8 @@
       }
 
       if (visibleCols.length === 1) {
+        disposeMainChart();
         chartContainer.innerHTML = '<div class="loading-spinner">Select at least one metric series above to render chart.</div>';
-        mainChartInstance = null;
         return;
       }
 
@@ -1078,6 +1078,7 @@
       // stale series definitions cached internally, causing the chart to appear
       // unchanged until an unrelated structural change (e.g. adding trend-line
       // columns) forces a full redraw. Clearing and recreating avoids this.
+      disposeMainChart();
       chartContainer.innerHTML = '';
       mainChartInstance = new google.visualization.ComboChart(chartContainer);
 
@@ -1118,6 +1119,17 @@
       });
 
       mainChartInstance.draw(dataView, options);
+    }
+
+    /**
+     * Releases the current chart. Without this every redraw keeps the old chart,
+     * its listeners and its detached SVG alive (about 0.2 MB per redraw).
+     */
+    function disposeMainChart() {
+      if (!mainChartInstance) return;
+      google.visualization.events.removeAllListeners(mainChartInstance);
+      mainChartInstance.clearChart();
+      mainChartInstance = null;
     }
 
     /**
