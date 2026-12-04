@@ -54,11 +54,16 @@ function createSheet(name, parent) {
     getLastColumn: () => Math.max(0, ...rows.map((r) => r.length)),
     getMaxRows: () => Math.max(1000, rows.length),
     insertRowsAfter: () => {},
+    structuralCalls: 0, // deleteRow / deleteRows calls; each is slow in real Sheets
     deleteRow: (rowNumber) => {
-      if (rowNumber < 1 || rowNumber > rows.length) {
-        throw new Error('deleteRow out of range: ' + rowNumber);
+      sheet.deleteRows(rowNumber, 1);
+    },
+    deleteRows: (start, count) => {
+      sheet.structuralCalls++;
+      if (start < 1 || count < 1 || start - 1 + count > rows.length) {
+        throw new Error('deleteRows out of range: ' + start + ', ' + count);
       }
-      rows.splice(rowNumber - 1, 1);
+      rows.splice(start - 1, count);
     },
     getRange: (row, col, numRows, numCols) => ({
       getValues: () => Array.from({ length: numRows }, (_, i) =>

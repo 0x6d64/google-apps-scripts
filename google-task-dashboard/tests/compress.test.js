@@ -84,3 +84,18 @@ test('nothing to remove reports no cleanup needed', () => {
     assert.equal(w.metricsRows().length, 11);
   }
 });
+
+test('a large prune uses one structural call, not one per row', () => {
+  const rows = [];
+  for (let day = 0; day < 100; day++) {
+    for (let h = 0; h < 8; h++) rows.push(row((400 + day) * DAY_MS - h * HOUR_MS, day + ':' + h));
+  }
+  for (let i = 0; i < 300; i++) rows.push(row(i * MINUTE_MS, 'recent' + i));
+  const w = worldWith(rows);
+  const result = w.run('pruneDataOlderThan1Year()');
+  assert.equal(result.success, true);
+  assert.equal(result.totalRemoved, 700);
+  assert.equal(result.totalAfter, 400);
+  assert.equal(w.sheet('Metrics').structuralCalls, 1);
+  assert.equal(w.metricsRows().length, 401); // header + kept rows, no leftover tail
+});

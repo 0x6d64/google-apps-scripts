@@ -1061,11 +1061,15 @@ function compressSheetData_(mode) {
       };
     }
 
-    // Batch delete rows in reverse order to avoid index shifting
-    rowsToDelete.sort((a, b) => b - a);
-    for (let i = 0; i < rowsToDelete.length; i++) {
-      sheet.deleteRow(rowsToDelete[i]);
-    }
+    // One read, one write and one delete. Deleting row by row takes hundreds of
+    // slow calls and can run into the 6-minute limit on a large sheet.
+    const deleteSet = new Set(rowsToDelete);
+    const lastColumn = sheet.getLastColumn();
+    const allRows = sheet.getRange(2, 1, totalDataRowsBefore, lastColumn).getValues();
+    const keptRows = allRows.filter((_, i) => !deleteSet.has(i + 2));
+    sheet.getRange(2, 1, keptRows.length, lastColumn).setValues(keptRows);
+    sheet.deleteRows(2 + keptRows.length, deleteSet.size);
+    SpreadsheetApp.flush();
 
     const totalDataRowsAfter = Math.max(0, sheet.getLastRow() - 1);
     const totalRemoved = totalDataRowsBefore - totalDataRowsAfter;
