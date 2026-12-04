@@ -70,6 +70,9 @@ function include(filename) {
   return HtmlService.createHtmlOutputFromFile(filename).getContent();
 }
 
+// True while this execution holds the script lock (the lock is not re-entrant).
+let lockHeld_ = false;
+
 /**
  * Executes a callback while holding a script-level mutex lock.
  * Uses LockService for true mutual exclusion across all executions.
@@ -80,7 +83,7 @@ function include(filename) {
  */
 function withScriptLock_(timeoutMs, callback) {
   const lock = LockService.getScriptLock();
-  
+
   if (!lock.tryLock(timeoutMs)) {
     return {
       success: false,
@@ -88,6 +91,7 @@ function withScriptLock_(timeoutMs, callback) {
     };
   }
 
+  lockHeld_ = true;
   try {
     const result = callback();
     // Flush any pending Spreadsheet operations before releasing the lock
@@ -103,6 +107,7 @@ function withScriptLock_(timeoutMs, callback) {
       error: (err && (err.message || err.toString())) || 'Unknown error during operation'
     };
   } finally {
+    lockHeld_ = false;
     lock.releaseLock();
   }
 }
@@ -811,8 +816,17 @@ function getDashboardData(isRetry) {
     if (isRetry) {
       throw new Error('Metrics sheet is still empty after initial ingestion.');
     }
-    // Auto-init: runs without the lock, so it must never delete tasks.
-    ingestTaskMetricsInternal_();
+    // Auto-init. Never deletes tasks. Takes the lock (unless the caller holds it) and
+    // checks again inside it, so two tabs cannot both write the first row.
+    const fillIfEmpty = () => {
+      if (getOrCreateSheet_().getLastRow() <= 1) ingestTaskMetricsInternal_();
+    };
+    if (lockHeld_) {
+      fillIfEmpty();
+    } else {
+      const locked = withScriptLock_(TIMEOUT_INTERACTIVE_MS, fillIfEmpty);
+      if (!locked.success) throw new Error(locked.error);
+    }
     return getDashboardData(true);
   }
 
@@ -1189,30 +1203,39 @@ function isTriggerActive_() {
  * Ensures AUTO_SYNC_ENABLED property and background trigger are initialized by default.
  */
 function ensureAutoSyncDefault_() {
-  const scriptProps = PropertiesService.getScriptProperties();
-  const propVal = scriptProps.getProperty(AUTO_SYNC_PROP_KEY);
+  if (!autoSyncSetupNeeded_()) return; // common case: no lock, no delay while an ingest runs
 
-  if (propVal === null) {
-    // First time setup: set property to 'true' and install trigger
-    scriptProps.setProperty(AUTO_SYNC_PROP_KEY, 'true');
-    setTriggerEnabled(true);
-  } else if (propVal === 'true') {
-    // Ensure trigger actually exists if property is true
-    const triggers = ScriptApp.getProjectTriggers();
-    let triggerExists = false;
-    for (let i = 0; i < triggers.length; i++) {
-      if (triggers[i].getHandlerFunction() === 'ingestTaskMetrics') {
-        triggerExists = true;
-        break;
-      }
-    }
-    if (!triggerExists) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(TIMEOUT_INTERACTIVE_MS)) return; // the next page load retries
+  try {
+    // Another tab may have finished the setup while we waited.
+    if (!autoSyncSetupNeeded_()) return;
+
+    const scriptProps = PropertiesService.getScriptProperties();
+    if (scriptProps.getProperty(AUTO_SYNC_PROP_KEY) === null) {
+      // First time setup: set property to 'true' and install trigger
+      scriptProps.setProperty(AUTO_SYNC_PROP_KEY, 'true');
+      setTriggerEnabled(true);
+    } else {
       ScriptApp.newTrigger('ingestTaskMetrics')
         .timeBased()
         .everyHours(3)
         .create();
     }
+  } finally {
+    lock.releaseLock();
   }
+}
+
+/**
+ * @return {boolean} True if the default auto-sync setting or its trigger is missing.
+ */
+function autoSyncSetupNeeded_() {
+  const propVal = PropertiesService.getScriptProperties().getProperty(AUTO_SYNC_PROP_KEY);
+  if (propVal === null) return true;
+  if (propVal !== 'true') return false;
+  return !ScriptApp.getProjectTriggers()
+    .some(trigger => trigger.getHandlerFunction() === 'ingestTaskMetrics');
 }
 
 /**

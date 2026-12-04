@@ -135,6 +135,10 @@ function createWorld(options = {}) {
     pageOverride: null,
     onRemove: null,
     logs: [],
+    triggers: [], // handler names of installed triggers
+    lockHeld: false,
+    lockHeldByOther: false,
+    onTryLock: null,
     spreadsheet: null,
     created: 0
   };
@@ -167,7 +171,18 @@ function createWorld(options = {}) {
         setProperty: (k, v) => { props[k] = v; }
       })
     },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    LockService: {
+      getScriptLock: () => ({
+        tryLock: () => {
+          if (w.onTryLock) w.onTryLock();
+          if (w.lockHeldByOther) return false;
+          if (w.lockHeld) throw new Error('lock is not re-entrant');
+          w.lockHeld = true;
+          return true;
+        },
+        releaseLock: () => { w.lockHeld = false; }
+      })
+    },
     Session: { getScriptTimeZone: () => 'UTC' },
     // Only the patterns Code.js uses; the timezone is always treated as UTC.
     Utilities: {
@@ -178,7 +193,13 @@ function createWorld(options = {}) {
         throw new Error('Unsupported pattern in fake: ' + pattern);
       }
     },
-    ScriptApp: { getProjectTriggers: () => [] },
+    ScriptApp: {
+      getProjectTriggers: () => w.triggers.map((fn) => ({ getHandlerFunction: () => fn, fn })),
+      deleteTrigger: (t) => { w.triggers.splice(w.triggers.indexOf(t.fn), 1); },
+      newTrigger: (fn) => ({
+        timeBased: () => ({ everyHours: () => ({ create: () => { w.triggers.push(fn); } }) })
+      })
+    },
     Tasks: {
       Tasklists: { list: () => ({ items: [{ id: 'L', title: 'List' }] }) },
       Tasks: {
