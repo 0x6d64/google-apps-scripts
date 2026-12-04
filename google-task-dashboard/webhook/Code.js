@@ -106,8 +106,11 @@ function getOrCreateSheet() {
     try {
       spreadsheet = SpreadsheetApp.openById(spreadsheetId);
     } catch (e) {
-      Logger.log('Configured spreadsheet ID invalid or inaccessible: ' + e);
-      spreadsheet = null;
+      // Never replace a configured spreadsheet: a temporary error would cut off the
+      // history and reset the deleted-task counters. To start over, remove the
+      // SPREADSHEET_ID script property.
+      Logger.log('Configured spreadsheet could not be opened: ' + e);
+      throw new Error('Could not open the configured spreadsheet: ' + e);
     }
   }
 
