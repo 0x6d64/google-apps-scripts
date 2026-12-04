@@ -25,7 +25,8 @@ original reference; the visuals have since moved away from it.
 - **Render loop** (on-demand, resource-capped): full-rate
   `requestAnimationFrame` capped at 30fps while a transition is in
   flight; otherwise single frames painted only on data load, range
-  change, or resize — zero idle cost. `prefers-reduced-motion` snaps
+  change, or resize — the main scene idles at zero cost (the fire overlay runs
+  at 12fps while visible). `prefers-reduced-motion` snaps
   transitions and paints once. Rationale: visual sugar must never tax
   the device; the 0.75s morph is indistinguishable at 30fps.
 - **Content**: Sky, 3 nested mountain ranges, ground, treeline + pines,
@@ -99,7 +100,8 @@ math, no stored flags).
 ## 3. Transitions
 
 Range click or data load → `Landscape.update(rows, range)` → 0.75s lerp
-(capped 30fps) → one final paint → idle (zero loop cost). The visible
+(capped 30fps) → one final paint → idle (the main scene has no loop; the fire overlay runs at
+12fps). The visible
 cloud set swaps instantly; sun size, sun brightness and sky warmth morph.
 
 ## 4. Glassmorphism (C4: Cool Tint Less Blur)
@@ -192,7 +194,7 @@ Check visuals with the local harness in `preview/`.
 - [x] Smooth transitions on range change (0.75s morph at 30fps, no snapping).
 - [x] Cabin, fire, trees visually cohesive.
 - [x] Cloud layouts gap-free and varied.
-- [x] Daylight blend anchors match Sibiu sun times ±25 min.
+- [x] Daylight blend anchors match Sibiu sun times ±20 min.
 - [ ] WCAG 2.0 AA contrast verified over live landscape.
 - [ ] Mobile usability verified (≤640px).
 - [ ] No jank during transitions (spot-check Performance panel).
@@ -211,4 +213,5 @@ Check visuals with the local harness in `preview/`.
 - **Metaphor alignment**: the landscape responds to recent pace within
   the examined window — "what matters to you right now."
 - **Non-punitive**: short-term noise is normal; long-term trends matter.
-- **Testing visuals**: use `preview/`. No automated tests are in the repo.
+- **Testing visuals**: use `preview/`. Automated tests only cover the range metric and that
+  the scripts parse (`npm test`); the drawing itself is checked by eye.

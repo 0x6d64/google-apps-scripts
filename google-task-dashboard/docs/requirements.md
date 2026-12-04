@@ -12,10 +12,13 @@ Personal use, single user, all task lists aggregated (no per-list breakdown).
 
 - **Apps Script**: reads task lists, aggregates metrics, appends snapshot row
   to Sheet. Serves dashboard via `doGet()`. Time-driven trigger every 3h.
-- **Google Sheet**: append-only storage. No logic.
+- **Google Sheet**: storage, no logic. `Metrics` rows are appended (maintenance
+  may delete old ones); `Top Overdue` and `Counters` are overwritten in place.
 - **HTML dashboard**: reads Sheet data, renders interactive time-series chart.
   `Index.html`, `Styles.html`, `JavaScript.html` (data, KPIs, chart) and
   `Landscape.html` (background landscape).
+- **Backend files**: `Code.js` (all logic), `Version.js` (build stamp written by
+  `deploy.sh`), `appsscript.json` (scopes, web app access).
 
 ## Auth
 
@@ -33,14 +36,14 @@ Only functions the page, the trigger or the editor need are public:
 `dryRunAutoDelete`. Every other function ends in `_`, because the page can
 call any function without that suffix. A test checks this list.
 
----
-
 ## Requirements
 
 ### Metrics (per snapshot)
 
 - `timestamp`, `open`, `completed`, `overdue`, `overdue_severity`,
   `subtasks_open`, `subtasks_completed`
+- `open`, `completed`, `overdue` and the subtask counts are sums of task weights
+  (1 + number of leading `!`, at most 5), not plain counts
 - `open`: incomplete tasks, excluding due-date >6mo in future (undated tasks
   always included)
 - `overdue`: open tasks with a due date whose effective overdue deadline has
@@ -50,7 +53,7 @@ call any function without that suffix. A test checks this list.
 - Tasks due today are not overdue before 21:00; tasks due on an earlier
   calendar date are overdue throughout the current day. Tasks without a due
   date are never overdue.
-- `overdue_severity`: `Σ sqrt(days_overdue)` across overdue open tasks, with
+- `overdue_severity`: `Σ weight × sqrt(days_overdue)` across overdue open tasks, with
   `days_overdue` calculated from the effective 21:00 deadline and fractional
   days retained (sublinear penalty, dampens outliers)
 - Stacked/chart decomposition: `on_time_open = open - overdue` (mutually
@@ -66,7 +69,9 @@ call any function without that suffix. A test checks this list.
 - `ingestTaskMetrics()` — live pull from Tasks API, append row. Aborts (no
   snapshot row written) if any task list fails to load, so partial data never
   lands in the sheet.
-- `getDashboardData()` — read Sheet only, no Tasks API call
+- `getDashboardData()` — reads the Sheet, no Tasks API call, except the first call on
+  an empty Sheet, which runs one ingest (under the lock, never deleting). Also returns
+  `triggerActive`, `autoDeleteActive`, `deletedTaskCount` and `sheetUrl`
 - Auto-delete (see below); `dryRunAutoDelete()` from the script editor logs
   what the next run would delete, without changing anything
 - `downsampleLastYearToHourly()` — collapse last-365-day rows using the
@@ -82,20 +87,30 @@ call any function without that suffix. A test checks this list.
 - Top Overdue sheet updates on every `ingestTaskMetrics()` call; clears all
   prior data rows and writes the fresh top 20.
 - `pruneDataOlderThan1Year()` — collapse >365-day rows to 1/calendar-day
-  (UTC); abort if >80% of rows would be deleted; return stats
-  (`totalBefore/After/Pruned/durationMs`)
+  (script timezone, first row of the day in sheet order is kept, unlike the
+  downsample, which keeps the latest); abort if >80% of rows would be deleted;
+  return stats (`totalBefore`, `totalAfter`, `totalRemoved`, `percentageRemoved`,
+  `durationMs`). Both maintenance functions read, write and delete in one call each,
+  so a large sheet does not run into the 6-minute limit
 
 ### Auto-delete of old completed tasks
 
 - Switch in the Danger Zone, script property `AUTO_DELETE_OLD_ENABLED`, off
   by default; enabling asks for confirmation
 - When on, the 3h trigger and "Ingest From Tasks" delete tasks completed more
-  than 8 weeks ago, oldest first, at most 50 per run. The first-load ingest
-  never deletes (it runs without the lock)
+  than 8 weeks ago, at most 50 per run: tasks without remaining subtasks and
+  subtasks first (oldest first), then eligible parents. The first-load ingest
+  never deletes
 - A parent is only deleted when every subtask it still has is deleted in the
   same run, subtasks first
-- Nothing is deleted if any task list fails to load
-- Stops early to stay within the Apps Script 6-minute limit
+- Nothing is deleted if any task list fails to load or any page is unreadable
+  (task pages are followed by token, also when a page has no items)
+- Just before deleting, the tasks are scanned again and only tasks that are still
+  old and completed, and whose parents have no new subtasks, are deleted
+- If a delete call throws, Google is asked whether the task is gone; if so it is
+  counted as deleted
+- No new deletes start after 3.5 minutes and deleting stops after 4.5 minutes, to
+  stay within the Apps Script 6-minute limit
 - `Counters` sheet (`key, value, updated_at`): `deleted_completed_units` and
   `deleted_subtask_units` (priority-weighted), `deleted_task_count`,
   `last_run_deleted_count`. Rows are found by key. A missing, duplicated or unreadable
@@ -108,13 +123,14 @@ call any function without that suffix. A test checks this list.
 
 ### Concurrency & locking
 
-- All mutation operations (`ingestTaskMetrics`, `compressSheetData` / prune /
-  downsample, `syncNow`) use
+- All mutation operations (`ingestTaskMetrics`, prune / downsample, `syncNow`, the
+  first-load fill and the default trigger setup) use
   `LockService.getScriptLock()` for true mutual exclusion across all execution
-  contexts (manual triggers, automated cron, maintenance operations).
+  contexts (manual triggers, automated cron, maintenance operations). The trigger
+  setup only locks when work is needed and checks again inside the lock.
 - Lock acquisition uses `tryLock(timeoutMs)` with two timeout tiers:
-  - **Interactive operations** (user-clicked): 5000ms
-  - **Automated triggers** (background cron): 10000ms
+  - **Interactive operations** (`syncNow`, prune, downsample, first-load fill): 5000ms
+  - **`ingestTaskMetrics`** (background cron, also callable from the page): 10000ms
 - On lock timeout, interactive operations return `{success: false, error: "..."}`;
   automated triggers skip silently and retry on the next scheduled cycle (3h).
 - Lock is released in a `finally` block after `SpreadsheetApp.flush()` to
@@ -124,22 +140,24 @@ call any function without that suffix. A test checks this list.
 
 ### Dashboard — KPIs
 
-- Cards: Open, Completed, Overdue, Overdue Severity (1 decimal, backend
-  value unaffected)
+- Cards: Open Work Units, Completed in Range, Overdue Work Units, Overdue Severity
+  (1 decimal, backend value unaffected), Backlog ETA
 - The Completed card shows completions within the selected range, with the
   stored total (including deleted tasks) in small text
 - Velocity: 24h / 3d / 7d completion throughput. Sum positive deltas only
   (ignore drops from purge/delete). Use actual elapsed time between
   snapshots, not fixed interval.
 - Top Overdue section: displays the top 5 most severe overdue tasks from the
-  Top Overdue sheet (which stores up to 20). Each task shows
-  title, overdue duration, and individual severity. Section is hidden when no
-  overdue tasks are available.
+  Top Overdue sheet (which stores up to 20), ordered by individual severity
+  (weight × √days), not by duration. Each task shows title, due date, list name,
+  overdue duration, and severity. Section is hidden when no overdue tasks are
+  available.
 - Backlog ETA card uses status colors: green (<=14 days), yellow (<=30 days),
   red (>30 days).
-- Backlog ETA card: shown only if `completion_rate > addition_rate` and
-  `open > 0`; else hidden / "Cannot estimate". Recalculates on range change.
-  The value is labelled as days left.
+- Backlog ETA card: hidden when `open = 0`. Otherwise it shows the estimate if
+  `completion_rate > addition_rate`, else "Cannot estimate" with both rates. The
+  added/completed sub-line only shows when an estimate exists. Recalculates on
+  range change. The value is labelled as days left.
 - `tasks_added = max(0, open_end - open_start + completed_in_window)`;
   `addition_rate = tasks_added / elapsed_days`.
 - Snapshot age and sheet-fetch age shown separately, both self-updating
@@ -150,10 +168,13 @@ call any function without that suffix. A test checks this list.
 
 - Primary chart: stacked area (Overdue → On-Time Open → Completed, in that
   order) + Severity as independent line on secondary axis
-- Series toggle checkboxes control visibility of all 4 series independently
+- Series toggle checkboxes control visibility of all 4 series independently; a
+  fifth toggle switches the trend line
 - Completed is drawn relative to the selected range: it starts at 0 and adds
   positive changes only. For "All" it therefore ends below the card's total
-- Range filter: 1D / 3D / 7D / 14D / 30D / All, client-side (no backend call)
+- Range filter: 1D / 3D / 7D / 14D / 30D / All, client-side (no backend call), default 30D
+- Below 500px wide the chart uses a bottom legend, short date ticks, no axis titles and
+  small margins
 - Downsampling: long ranges binned to ~50 buckets for render only; KPIs use
   full data
 - Rolling average / trend line (optional toggle): dotted, reduced opacity.
@@ -170,7 +191,7 @@ call any function without that suffix. A test checks this list.
   (highest→lowest): Downsample Last Year → Prune Old Data (>1y). The
   auto-delete switch sits above these buttons
 - Auto-fetch (Sheet only, never Tasks API): toggle + interval (15/30/60min),
-  default on. Pauses when tab hidden. On refocus, fetch immediately if
+  default on, 30 min. Pauses when tab hidden. On refocus, fetch immediately if
   interval elapsed while hidden, then resume timer.
 - Confirmation dialogs + result stat modals for destructive/bulk actions
 - A failed auto-sync toggle restores the checkbox; a failed refresh after
@@ -184,14 +205,14 @@ call any function without that suffix. A test checks this list.
 
 ### Responsive / UI
 
-- <768px: hide KPI cards, header buttons use responsive stacking layout
+- 768px and below: hide KPI cards (a deliberate choice; the chart and range controls
+  stay), header buttons use responsive stacking layout
+- 480px and below: the Admin, View Sheet and Launch Google Tasks buttons show icons only
 - Header buttons wrap to further rows instead of overflowing
 - All header buttons: consistent min-height, centered content, no
   layout shift from label wrapping
 - Danger Zone arrow: 90° rotation (→ collapsed, ↓ expanded), no text
   selection cursor on summary row
-
----
 
 ## Implementation notes (gotchas)
 
@@ -213,11 +234,17 @@ call any function without that suffix. A test checks this list.
   container, `new google.visualization.ComboChart(...)`) on every render
   rather than reusing one across draws with changing series/column counts.
   Reuse can leave stale series config cached, so toggles only visibly apply
-  after an unrelated structural change (e.g. adding trend columns).
+  after an unrelated structural change (e.g. adding trend columns). Dispose the old
+  chart first (`removeAllListeners` and `clearChart`), or every redraw leaks
+  about 0.2 MB.
 - **Auto-fetch never triggers Tasks API** — only reads Sheet via
   `getDashboardData()`. Keeps background polling free.
 - Historical Sheet rows are immutable snapshots; deleting/purging tasks
   never rewrites past rows, only affects the next snapshot's counts.
+- `Top Overdue` text columns are stored as plain text, so a title starting with `=`
+  is not a formula and `3/4` is not a date.
+- A configured `SPREADSHEET_ID` that cannot be opened stops the run with an error; a
+  new spreadsheet is only created when the property is missing.
 
 ## Local preview
 
@@ -239,7 +266,10 @@ Run `npm test` in `google-task-dashboard/` (Node 22 or newer, no dependencies to
 ## Deployment
 
 - Deploy with `./deploy.sh`. It stamps the git commit hash (suffix `-dirty` if `webhook/`
-  has uncommitted changes) and build time into `webhook/Version.js`, runs `clasp push`,
-  and restores the placeholder afterwards.
+  or untracked files) and build time into `webhook/Version.js`, runs `clasp push -f`,
+  and restores the placeholder afterwards. `-f` overwrites the remote manifest, so
+  scope or web app changes made only in the Apps Script console are lost.
+- `clasp push` only updates the HEAD version. A versioned `/exec` deployment keeps serving
+  its old version until it is redeployed in the console.
 - The deployed build is shown in the dashboard footer and returned by `getBuildInfo()`.
 - Commit before deploying so the stamped hash matches the deployed code.

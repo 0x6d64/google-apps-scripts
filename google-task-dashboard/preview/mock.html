@@ -113,6 +113,13 @@
 
     let autoDelete = false;
 
+    function maintenanceResult() {
+      return {
+        success: true, totalBefore: 601, totalAfter: 301, totalRemoved: 300,
+        percentageRemoved: 49.9, durationMs: 120
+      };
+    }
+
     function dashboardData() {
       return {
         rows: csvRows ? alignedCsvRows() : sampleRows(),
@@ -138,8 +145,9 @@
       setAutoDeleteEnabled: (on) => (autoDelete = on),
       setTriggerEnabled: (on) => on,
       // Destructive actions are never simulated as successful.
-      pruneDataOlderThan1Year: () => ({ success: false, error: 'Not available in preview' }),
-      downsampleLastYearToHourly: () => ({ success: false, error: 'Not available in preview' })
+      // Fixed example figures, so the result dialogs can be tried. Nothing is changed.
+      pruneDataOlderThan1Year: () => maintenanceResult(),
+      downsampleLastYearToHourly: () => maintenanceResult()
     };
 
     // Both handlers are kept, so withSuccessHandler and withFailureHandler chain in any order.
