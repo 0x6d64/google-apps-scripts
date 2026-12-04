@@ -19,9 +19,19 @@ Personal use, single user, all task lists aggregated (no per-list breakdown).
 
 ## Auth
 
-Personal use only. Apps Script has Tasks scope. Dashboard viewable by
-account owner (Google login required). Deployment URL obscurity + Google
-auth = sufficient security.
+Personal use only. Apps Script has Tasks scope. The web app must stay set to
+`access: MYSELF` (`appsscript.json`); that setting is the whole security
+model. No server function checks who is calling, and the spreadsheet ID and
+the auto-sync and auto-delete switches are script properties shared by every
+user. If access is ever widened, add an owner check to every function the
+page calls first. The deployment URL being hard to guess is not protection.
+
+Only functions the page, the trigger or the editor need are public:
+`doGet`, `include`, `getDashboardData`, `syncNow`, `ingestTaskMetrics`,
+`setTriggerEnabled`, `setAutoDeleteEnabled`, `pruneDataOlderThan1Year`,
+`downsampleLastYearToHourly`, `getScriptProjectId`, `getBuildInfo`,
+`dryRunAutoDelete`. Every other function ends in `_`, because the page can
+call any function without that suffix. A test checks this list.
 
 ---
 

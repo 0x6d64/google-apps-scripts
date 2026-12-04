@@ -105,7 +105,7 @@ test('partial scan: no delete, no snapshot', () => {
 test('invalid counter stops the ingest before deleting', () => {
   const w = createWorld({ tasks: [done('old', 100)] });
   w.run('setAutoDeleteEnabled(true)');
-  w.run('getOrCreateCountersSheet()').rows[1][1] = 'abc';
+  w.run('getOrCreateCountersSheet_()').rows[1][1] = 'abc';
   assert.equal(w.run('ingestTaskMetrics()').success, false);
   assert.deepEqual(w.removed, []);
 });
@@ -133,7 +133,7 @@ test('slow deletes: stops at the stop limit and completed stays level', () => {
 test('counter write failure: ingest fails after deleting, totals are logged', () => {
   const w = createWorld({ tasks: [done('old', 100)] });
   w.run('setAutoDeleteEnabled(true)');
-  w.run('getOrCreateCountersSheet()').failWrites = true;
+  w.run('getOrCreateCountersSheet_()').failWrites = true;
   const result = w.run('ingestTaskMetrics()');
   assert.equal(result.success, false);
   // Known window: the task is gone but neither counters nor snapshot are saved.

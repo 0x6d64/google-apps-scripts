@@ -60,7 +60,7 @@ test('stale top overdue rows are cleared on the next ingest', () => {
   w.run('ingestTaskMetrics()');
   const top = w.sheet('Top Overdue');
   assert.equal(top.getLastRow(), 1);
-  assert.equal(w.run('getTopOverdueTasksForDisplay()').length, 0);
+  assert.equal(w.run('getTopOverdueTasksForDisplay_()').length, 0);
 });
 
 test('a configured spreadsheet that fails to open is not replaced', () => {
