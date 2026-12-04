@@ -4,7 +4,7 @@
 
 const SPREADSHEET_PROP_KEY = 'SPREADSHEET_ID';
 const AUTO_SYNC_PROP_KEY = 'AUTO_SYNC_ENABLED';
-const PAGE_FETCH_LIMIT = 50; // Safety batch size within Apps Script limits
+const PAGE_FETCH_LIMIT = 100; // Tasks API maximum per page
 const SHEET_HEADERS = ['timestamp', 'open', 'completed', 'overdue', 'overdue_severity', 'subtasks_open', 'subtasks_completed'];
 const TOP_OVERDUE_STORAGE_ITEMS = 20; // Rows retained in Top Overdue sheet
 const TOP_OVERDUE_DISPLAY_ITEMS = 5; // Tasks shown on dashboard
@@ -112,6 +112,10 @@ function withScriptLock_(timeoutMs, callback) {
   }
 }
 
+// The spreadsheet opened in this execution, so it is not opened again for every call.
+let cachedSpreadsheet_ = null;
+let cachedSpreadsheetId_ = null;
+
 /**
  * Retrieves existing spreadsheet or automatically creates and initializes a new one.
  * @return {GoogleAppsScript.Spreadsheet.Sheet}
@@ -123,7 +127,12 @@ function getOrCreateSheet_() {
 
   if (spreadsheetId) {
     try {
-      spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+      // Opening is slow and a request calls this several times; open once per run.
+      if (cachedSpreadsheetId_ !== spreadsheetId) {
+        cachedSpreadsheet_ = SpreadsheetApp.openById(spreadsheetId);
+        cachedSpreadsheetId_ = spreadsheetId;
+      }
+      spreadsheet = cachedSpreadsheet_;
     } catch (e) {
       // Never replace a configured spreadsheet: a temporary error would cut off the
       // history and reset the deleted-task counters. To start over, remove the
@@ -137,6 +146,8 @@ function getOrCreateSheet_() {
     spreadsheet = SpreadsheetApp.create('Google Tasks Metrics Storage');
     spreadsheetId = spreadsheet.getId();
     scriptProps.setProperty(SPREADSHEET_PROP_KEY, spreadsheetId);
+    cachedSpreadsheet_ = spreadsheet;
+    cachedSpreadsheetId_ = spreadsheetId;
 
     const sheet = spreadsheet.getActiveSheet();
     sheet.setName('Metrics');

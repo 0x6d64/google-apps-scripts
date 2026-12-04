@@ -140,7 +140,8 @@ function createWorld(options = {}) {
     lockHeldByOther: false,
     onTryLock: null,
     spreadsheet: null,
-    created: 0
+    created: 0,
+    opened: 0 // SpreadsheetApp.openById calls
   };
 
   if (options.withSpreadsheet !== false) {
@@ -155,6 +156,7 @@ function createWorld(options = {}) {
     Logger: { log: (msg) => w.logs.push(String(msg)) },
     SpreadsheetApp: {
       openById: (id) => {
+        w.opened++;
         if (!w.spreadsheet || w.spreadsheet.id !== id) throw new Error('not found: ' + id);
         return w.spreadsheet;
       },

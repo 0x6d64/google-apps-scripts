@@ -94,3 +94,20 @@ test('top overdue display returns plain text even when a cell holds a Date', () 
   assert.equal(task.dueDate, '2026-06-10');
   assert.equal(task.title, '3/4');
 });
+
+test('a dashboard load opens the spreadsheet once, not once per helper', () => {
+  const w = createWorld({ tasks: [{ id: 'a', title: 'a', status: 'needsAction' }] });
+  w.run('ingestTaskMetrics()');
+  w.opened = 0;
+  w.run('getDashboardData()');
+  assert.equal(w.opened, 0); // already opened earlier in this run
+});
+
+test('a changed SPREADSHEET_ID is opened, not served from the cache', () => {
+  const w = createWorld();
+  w.run('getOrCreateSheet_()');
+  const first = w.opened;
+  w.props.SPREADSHEET_ID = 'other';
+  assert.throws(() => w.run('getOrCreateSheet_()'), /Could not open/);
+  assert.ok(w.opened > first);
+});

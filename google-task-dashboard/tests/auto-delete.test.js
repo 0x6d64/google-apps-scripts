@@ -54,13 +54,13 @@ test('tasks exactly at the 8-week cutoff are kept', () => {
 });
 
 test('at most 50 per run, oldest first (across pages)', () => {
-  const w = createWorld({ tasks: Array.from({ length: 60 }, (_, i) => done('t' + i, 60 + i)) });
+  const w = createWorld({ tasks: Array.from({ length: 130 }, (_, i) => done('t' + i, 60 + i)) });
   w.run('setAutoDeleteEnabled(true)');
   w.run('ingestTaskMetrics()');
   assert.equal(w.removed.length, 50);
-  assert.equal(w.removed[0], 't59');
+  assert.equal(w.removed[0], 't129');
   assert.ok(!w.removed.includes('t0'));
-  assert.equal(w.lastRow()[COMPLETED], 60);
+  assert.equal(w.lastRow()[COMPLETED], 130);
 });
 
 test('parent with a remaining subtask is kept', () => {
