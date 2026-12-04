@@ -119,6 +119,7 @@ function createWorld(options = {}) {
     failRemove: new Set(),
     failList: false,
     onList: null,
+    pageOverride: null,
     onRemove: null,
     logs: [],
     spreadsheet: null,
@@ -171,6 +172,7 @@ function createWorld(options = {}) {
         list: (listId, params) => {
           if (w.onList) w.onList();
           if (w.failList) throw new Error('list failed');
+          if (w.pageOverride) return w.pageOverride(params);
           const start = Number(params.pageToken || 0);
           const end = start + params.maxResults;
           const page = { items: w.tasks.slice(start, end) };

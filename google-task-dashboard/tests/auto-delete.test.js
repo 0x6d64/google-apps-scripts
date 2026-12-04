@@ -170,3 +170,26 @@ test('dry run changes nothing', () => {
   assert.equal(w.metricsRows().length, 0);
   assert.ok(w.logs.some((l) => l.includes('1 would be deleted')));
 });
+
+test('an empty page with a next token does not hide later subtasks', () => {
+  const w = createWorld();
+  const parent = done('p', 100);
+  const child = open('c', { parent: 'p' });
+  const pages = {
+    '': { items: [parent], nextPageToken: 'a' },
+    a: { nextPageToken: 'b' },
+    b: { items: [child] }
+  };
+  w.pageOverride = (params) => pages[params.pageToken || ''];
+  w.run('setAutoDeleteEnabled(true)');
+  assert.equal(w.run('ingestTaskMetrics()').success, true);
+  assert.deepEqual(w.removed, []);
+});
+
+test('a repeated page token fails the scan instead of looping forever', () => {
+  const w = createWorld();
+  w.pageOverride = () => ({ items: [done('old', 100)], nextPageToken: 'same' });
+  w.run('setAutoDeleteEnabled(true)');
+  assert.equal(w.run('ingestTaskMetrics()').success, false);
+  assert.deepEqual(w.removed, []);
+});

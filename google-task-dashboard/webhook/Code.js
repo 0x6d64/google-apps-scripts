@@ -234,18 +234,23 @@ function forEachTaskInAllLists(callback) {
         break;
       }
 
-      if (!response || !response.items || !Array.isArray(response.items)) {
-        break;
-      }
+      if (!response) break;
 
-      const tasks = response.items;
+      // A page can come back without items but still carry a next page token.
+      const tasks = Array.isArray(response.items) ? response.items : [];
       for (let j = 0; j < tasks.length; j++) {
         const task = tasks[j];
         if (!task) continue;
         callback(task, listId, listTitle);
       }
 
-      pageToken = response.nextPageToken;
+      const nextToken = response.nextPageToken || null;
+      if (nextToken && nextToken === pageToken) {
+        Logger.log('Task list ' + listId + ' returned the same page token twice.');
+        hadErrors = true;
+        break;
+      }
+      pageToken = nextToken;
     } while (pageToken);
   }
 
