@@ -244,6 +244,9 @@
         const container = document.createElement('div');
         container.id = 'notificationContainer';
         container.className = 'notification-container';
+        // Live region from the start, so later messages are announced.
+        container.setAttribute('role', 'status');
+        container.setAttribute('aria-live', 'polite');
         document.body.appendChild(container);
       }
     }
@@ -262,10 +265,11 @@
 
       const bubble = document.createElement('div');
       bubble.className = 'notification-bubble ' + type;
+      if (type === 'error') bubble.setAttribute('role', 'alert');
       bubble.innerHTML = `
-        <span class="notification-icon">${icon}</span>
+        <span class="notification-icon" aria-hidden="true">${icon}</span>
         <span class="notification-text"></span>
-        <button class="notification-dismiss" title="Dismiss">×</button>
+        <button class="notification-dismiss" aria-label="Dismiss" title="Dismiss">×</button>
       `;
 
       bubble.querySelector('.notification-text').textContent = message;
@@ -1068,8 +1072,8 @@
       }
 
       if (visibleCols.length === 1) {
+        disposeMainChart();
         chartContainer.innerHTML = '<div class="loading-spinner">Select at least one metric series above to render chart.</div>';
-        mainChartInstance = null;
         return;
       }
 
@@ -1078,6 +1082,7 @@
       // stale series definitions cached internally, causing the chart to appear
       // unchanged until an unrelated structural change (e.g. adding trend-line
       // columns) forces a full redraw. Clearing and recreating avoids this.
+      disposeMainChart();
       chartContainer.innerHTML = '';
       mainChartInstance = new google.visualization.ComboChart(chartContainer);
 
@@ -1094,20 +1099,27 @@
       }
 
       const tzLabel = getLocalTimezoneLabel();
+      // On a phone the fixed margins and axis titles leave no room for the plot.
+      const narrow = chartContainer.clientWidth > 0 && chartContainer.clientWidth < 500;
       const options = {
         seriesType: 'area',
         isStacked: true,
         series: seriesConfig,
         vAxes: {
-          0: { title: 'Task Volume (Stacked)', minValue: 0, gridlines: { color: '#f1f3f4' } },
-          1: { title: 'Overdue Severity (√days)', minValue: 0, gridlines: { color: 'transparent' } }
+          0: { title: narrow ? '' : 'Task Volume (Stacked)', minValue: 0, gridlines: { color: '#f1f3f4' } },
+          1: { title: narrow ? '' : 'Overdue Severity (√days)', minValue: 0, gridlines: { color: 'transparent' } }
         },
         hAxis: {
-          title: 'Time (' + tzLabel + ')',
-          gridlines: { color: '#f1f3f4' }
+          title: narrow ? '' : 'Time (' + tzLabel + ')',
+          gridlines: { color: '#f1f3f4' },
+          ...(narrow ? { format: 'd MMM', maxTextLines: 1 } : {})
         },
-        legend: { position: 'top', alignment: 'end' },
-        chartArea: { left: 60, right: 70, top: 30, bottom: 60, width: '85%', height: '75%' },
+        legend: narrow
+          ? { position: 'bottom', maxLines: 4, textStyle: { fontSize: 11 } }
+          : { position: 'top', alignment: 'end' },
+        chartArea: narrow
+          ? { left: 36, right: 36, top: 16, bottom: 90 }
+          : { left: 60, right: 70, top: 30, bottom: 60, width: '85%', height: '75%' },
         pointSize: 3,
         interpolateNulls: true,
         backgroundColor: 'transparent'
@@ -1118,6 +1130,17 @@
       });
 
       mainChartInstance.draw(dataView, options);
+    }
+
+    /**
+     * Releases the current chart. Without this every redraw keeps the old chart,
+     * its listeners and its detached SVG alive (about 0.2 MB per redraw).
+     */
+    function disposeMainChart() {
+      if (!mainChartInstance) return;
+      google.visualization.events.removeAllListeners(mainChartInstance);
+      mainChartInstance.clearChart();
+      mainChartInstance = null;
     }
 
     /**
@@ -1350,22 +1373,27 @@
     }
 
     /**
-     * Displays a clean formatted result modal with downsampling statistics.
+     * Shows the result of a prune or downsample run in a modal dialog. Focus moves
+     * into it, Escape or Close dismiss it, and focus returns to the opener.
+     * @param {string} id - Element id (one dialog per kind)
+     * @param {string} title
+     * @param {string} removedLabel - Label for the removed-rows figure
      * @param {Object} result
      */
-    function showDownsampleResultModal(result) {
-      const existing = document.getElementById('downsampleResultModal');
+    function showMaintenanceResultModal(id, title, removedLabel, result) {
+      const existing = document.getElementById(id);
       if (existing) existing.remove();
 
+      const opener = document.activeElement;
       const modal = document.createElement('div');
-      modal.id = 'downsampleResultModal';
+      modal.id = id;
       modal.className = 'modal-overlay';
       modal.innerHTML = `
-        <div class="modal-card">
-          <h3>✅ Downsampling Complete</h3>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="${id}Title">
+          <h3 id="${id}Title">✅ ${title}</h3>
           <div class="modal-stats">
             <div class="modal-stat"><div class="stat-value">${result.totalBefore}</div><div class="stat-label">Rows before</div></div>
-            <div class="modal-stat"><div class="stat-value">${result.totalRemoved}</div><div class="stat-label">Removed</div></div>
+            <div class="modal-stat"><div class="stat-value">${result.totalRemoved}</div><div class="stat-label">${removedLabel}</div></div>
             <div class="modal-stat"><div class="stat-value">${result.totalAfter}</div><div class="stat-label">Remaining</div></div>
             <div class="modal-stat"><div class="stat-value">${Number(result.percentageRemoved || 0).toFixed(1)}%</div><div class="stat-label">Removed %</div></div>
             <div class="modal-stat"><div class="stat-value">${result.durationMs}ms</div><div class="stat-label">Took</div></div>
@@ -1375,38 +1403,33 @@
           </div>
         </div>
       `;
-      modal.querySelector('button').addEventListener('click', () => modal.remove());
+
+      const closeButton = modal.querySelector('button');
+      const close = () => {
+        document.removeEventListener('keydown', onKeydown);
+        modal.remove();
+        if (opener && opener.focus) opener.focus();
+      };
+      const onKeydown = (event) => {
+        if (event.key === 'Escape') close();
+        // The Close button is the only control, so Tab stays on it.
+        if (event.key === 'Tab') {
+          event.preventDefault();
+          closeButton.focus();
+        }
+      };
+      closeButton.addEventListener('click', close);
+      document.addEventListener('keydown', onKeydown);
       document.body.appendChild(modal);
+      closeButton.focus();
     }
 
-    /**
-     * Displays a clean formatted result modal with pruning statistics.
-     * @param {Object} result
-     */
-    function showPruneResultModal(result) {
-      const existing = document.getElementById('pruneResultModal');
-      if (existing) existing.remove();
+    function showDownsampleResultModal(result) {
+      showMaintenanceResultModal('downsampleResultModal', 'Downsampling Complete', 'Removed', result);
+    }
 
-      const modal = document.createElement('div');
-      modal.id = 'pruneResultModal';
-      modal.className = 'modal-overlay';
-      modal.innerHTML = `
-        <div class="modal-card">
-          <h3>✅ Pruning Complete</h3>
-          <div class="modal-stats">
-            <div class="modal-stat"><div class="stat-value">${result.totalBefore}</div><div class="stat-label">Rows before</div></div>
-            <div class="modal-stat"><div class="stat-value">${result.totalRemoved}</div><div class="stat-label">Pruned</div></div>
-            <div class="modal-stat"><div class="stat-value">${result.totalAfter}</div><div class="stat-label">Remaining</div></div>
-            <div class="modal-stat"><div class="stat-value">${Number(result.percentageRemoved || 0).toFixed(1)}%</div><div class="stat-label">Removed %</div></div>
-            <div class="modal-stat"><div class="stat-value">${result.durationMs}ms</div><div class="stat-label">Took</div></div>
-          </div>
-          <div class="modal-footer">
-            <button class="btn btn-primary">Close</button>
-          </div>
-        </div>
-      `;
-      modal.querySelector('button').addEventListener('click', () => modal.remove());
-      document.body.appendChild(modal);
+    function showPruneResultModal(result) {
+      showMaintenanceResultModal('pruneResultModal', 'Pruning Complete', 'Pruned', result);
     }
 
     /**
@@ -1480,7 +1503,8 @@
       const banner = document.getElementById('statusBanner');
       if (!banner) return;
       banner.className = 'status-banner ' + type;
-      banner.innerText = message;
+      banner.setAttribute('role', type === 'error' ? 'alert' : 'status');
+      banner.textContent = message;
     }
 
     function hideStatus() {
@@ -1509,32 +1533,31 @@
 
       for (let i = 0; i < topTasks.length; i++) {
         const task = topTasks[i];
-        const item = document.createElement('div');
+        const item = document.createElement('li');
         item.className = 'overdue-task-item';
 
         const daysOverdue = task.overdueDuration || 0;
         const dayLabel = Math.floor(daysOverdue) === 1 ? 'day' : 'days';
 
+        const metaItems = [];
+        if (task.dueDate) metaItems.push(['📅', 'Due ' + task.dueDate]);
+        if (task.taskListName) metaItems.push(['📋', task.taskListName]);
+        metaItems.push(['⏳', Math.floor(daysOverdue) + ' ' + dayLabel + ' overdue']);
+        const metaHtml = metaItems.map(([icon, text]) => `
+              <div class="overdue-task-meta-item">
+                <span aria-hidden="true">${icon}</span>
+                <span>${escapeHtml(text)}</span>
+              </div>`).join('');
+        const severity = Number(task.severity) || 0;
+
         item.innerHTML = `
-          <div class="overdue-task-index">${i + 1}</div>
+          <div class="overdue-task-index" aria-hidden="true">${i + 1}</div>
           <div class="overdue-task-content">
             <div class="overdue-task-title">${escapeHtml(task.title)}</div>
-            <div class="overdue-task-meta">
-              <div class="overdue-task-meta-item">
-                <span>📅</span>
-                <span>${escapeHtml(task.dueDate)}</span>
-              </div>
-              <div class="overdue-task-meta-item">
-                <span>📋</span>
-                <span>${escapeHtml(task.taskListName)}</span>
-              </div>
-              <div class="overdue-task-meta-item">
-                <span>⏳</span>
-                <span>${Math.floor(daysOverdue)} ${dayLabel} overdue</span>
-              </div>
+            <div class="overdue-task-meta">${metaHtml}
             </div>
           </div>
-          <div class="overdue-task-severity">√${task.severity.toFixed(1)}</div>
+          <div class="overdue-task-severity" aria-label="Severity ${severity.toFixed(1)}">√${severity.toFixed(1)}</div>
         `;
 
         list.appendChild(item);

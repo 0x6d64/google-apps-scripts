@@ -26,6 +26,13 @@ def main() -> None:
             raise SystemExit(f"Placeholder not found in Index.html: {placeholder}")
         page = page.replace(placeholder, content)
 
+    # Code.js adds this tag in production (doGet); without it phones lay out at 980px.
+    page = page.replace(
+        "<head>",
+        '<head>\n  <meta name="viewport" content="width=device-width, initial-scale=1">',
+        1,
+    )
+
     target = HERE / "preview.html"
     target.write_text(page, encoding="utf-8")
     print(f"Wrote {target}")

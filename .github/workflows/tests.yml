@@ -1,0 +1,24 @@
+name: tests
+
+on:
+  push:
+    paths:
+      - 'google-task-dashboard/**'
+      - '.github/workflows/tests.yml'
+  pull_request:
+    paths:
+      - 'google-task-dashboard/**'
+      - '.github/workflows/tests.yml'
+
+jobs:
+  google-task-dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: google-task-dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0' # LTS; matches local dev
+      - run: npm test

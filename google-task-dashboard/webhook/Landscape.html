@@ -869,11 +869,10 @@
 
     function fireLoop(ts) {
       if (!fireRunning) return;
-      if (ts - fireLastPaint >= 1000 / LANDSCAPE_FIRE_FPS) {
-        fireLastPaint = ts;
-        paintFireOverlay(ts);
-      }
-      requestAnimationFrame(fireLoop);
+      fireLastPaint = ts;
+      paintFireOverlay(ts);
+      // Wait out the frame interval instead of asking for 60 frames a second.
+      setTimeout(() => requestAnimationFrame(fireLoop), 1000 / LANDSCAPE_FIRE_FPS);
     }
 
     // -------------------------------------------------------------- lifecycle

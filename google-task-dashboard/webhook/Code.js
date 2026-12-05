@@ -4,7 +4,7 @@
 
 const SPREADSHEET_PROP_KEY = 'SPREADSHEET_ID';
 const AUTO_SYNC_PROP_KEY = 'AUTO_SYNC_ENABLED';
-const PAGE_FETCH_LIMIT = 50; // Safety batch size within Apps Script limits
+const PAGE_FETCH_LIMIT = 100; // Tasks API maximum per page
 const SHEET_HEADERS = ['timestamp', 'open', 'completed', 'overdue', 'overdue_severity', 'subtasks_open', 'subtasks_completed'];
 const TOP_OVERDUE_STORAGE_ITEMS = 20; // Rows retained in Top Overdue sheet
 const TOP_OVERDUE_DISPLAY_ITEMS = 5; // Tasks shown on dashboard
@@ -25,6 +25,8 @@ const DELETE_MAX_PER_RUN = 50;
 // Apps Script kills runs after 6 minutes; stop deleting well before that.
 const DELETE_START_LIMIT_MS = 3.5 * 60 * 1000;
 const DELETE_STOP_LIMIT_MS = 4.5 * 60 * 1000;
+// Top Overdue columns that hold text: ids, list name, title, due date, parent.
+const TOP_OVERDUE_TEXT_COLUMNS = [1, 2, 3, 4, 5, 8];
 const COUNTERS_SHEET_NAME = 'Counters';
 const COUNTERS_HEADERS = ['key', 'value', 'updated_at'];
 const COUNTER_KEYS = [
@@ -39,12 +41,24 @@ const COUNTER_KEYS = [
  */
 function doGet() {
   // Ensure default auto-sync setting & trigger exist
-  ensureAutoSyncDefault();
+  ensureAutoSyncDefault_();
 
   return HtmlService.createTemplateFromFile('Index')
     .evaluate()
     .setTitle('Google Tasks Dashboard')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/**
+ * Rejects anything but a real boolean. "false" is truthy and must not switch a
+ * setting on.
+ * @param {*} value
+ * @param {string} name
+ */
+function requireBoolean_(value, name) {
+  if (typeof value !== 'boolean') {
+    throw new Error(name + ' must be true or false');
+  }
 }
 
 /**
@@ -56,6 +70,9 @@ function include(filename) {
   return HtmlService.createHtmlOutputFromFile(filename).getContent();
 }
 
+// True while this execution holds the script lock (the lock is not re-entrant).
+let lockHeld_ = false;
+
 /**
  * Executes a callback while holding a script-level mutex lock.
  * Uses LockService for true mutual exclusion across all executions.
@@ -64,9 +81,9 @@ function include(filename) {
  * @param {Function} callback - Function to execute while holding the lock
  * @return {Object} - {success: true, result: callback_result} or {success: false, error: string}
  */
-function withScriptLock(timeoutMs, callback) {
+function withScriptLock_(timeoutMs, callback) {
   const lock = LockService.getScriptLock();
-  
+
   if (!lock.tryLock(timeoutMs)) {
     return {
       success: false,
@@ -74,6 +91,7 @@ function withScriptLock(timeoutMs, callback) {
     };
   }
 
+  lockHeld_ = true;
   try {
     const result = callback();
     // Flush any pending Spreadsheet operations before releasing the lock
@@ -89,25 +107,38 @@ function withScriptLock(timeoutMs, callback) {
       error: (err && (err.message || err.toString())) || 'Unknown error during operation'
     };
   } finally {
+    lockHeld_ = false;
     lock.releaseLock();
   }
 }
+
+// The spreadsheet opened in this execution, so it is not opened again for every call.
+let cachedSpreadsheet_ = null;
+let cachedSpreadsheetId_ = null;
 
 /**
  * Retrieves existing spreadsheet or automatically creates and initializes a new one.
  * @return {GoogleAppsScript.Spreadsheet.Sheet}
  */
-function getOrCreateSheet() {
+function getOrCreateSheet_() {
   const scriptProps = PropertiesService.getScriptProperties();
   let spreadsheetId = scriptProps.getProperty(SPREADSHEET_PROP_KEY);
   let spreadsheet = null;
 
   if (spreadsheetId) {
     try {
-      spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+      // Opening is slow and a request calls this several times; open once per run.
+      if (cachedSpreadsheetId_ !== spreadsheetId) {
+        cachedSpreadsheet_ = SpreadsheetApp.openById(spreadsheetId);
+        cachedSpreadsheetId_ = spreadsheetId;
+      }
+      spreadsheet = cachedSpreadsheet_;
     } catch (e) {
-      Logger.log('Configured spreadsheet ID invalid or inaccessible: ' + e);
-      spreadsheet = null;
+      // Never replace a configured spreadsheet: a temporary error would cut off the
+      // history and reset the deleted-task counters. To start over, remove the
+      // SPREADSHEET_ID script property.
+      Logger.log('Configured spreadsheet could not be opened: ' + e);
+      throw new Error('Could not open the configured spreadsheet: ' + e);
     }
   }
 
@@ -115,6 +146,8 @@ function getOrCreateSheet() {
     spreadsheet = SpreadsheetApp.create('Google Tasks Metrics Storage');
     spreadsheetId = spreadsheet.getId();
     scriptProps.setProperty(SPREADSHEET_PROP_KEY, spreadsheetId);
+    cachedSpreadsheet_ = spreadsheet;
+    cachedSpreadsheetId_ = spreadsheetId;
 
     const sheet = spreadsheet.getActiveSheet();
     sheet.setName('Metrics');
@@ -140,8 +173,8 @@ function getOrCreateSheet() {
  * Retrieves or creates the Top Overdue sheet for storing top overdue tasks.
  * @return {GoogleAppsScript.Spreadsheet.Sheet}
  */
-function getOrCreateTopOverdueSheet() {
-  const metricsSheet = getOrCreateSheet();
+function getOrCreateTopOverdueSheet_() {
+  const metricsSheet = getOrCreateSheet_();
   const spreadsheet = metricsSheet.getParent();
   let topOverdueSheet = spreadsheet.getSheetByName('Top Overdue');
 
@@ -161,8 +194,8 @@ function getOrCreateTopOverdueSheet() {
  * Returns the spreadsheet URL for direct viewing in Google Drive.
  * @return {string}
  */
-function getSpreadsheetUrl() {
-  const sheet = getOrCreateSheet();
+function getSpreadsheetUrl_() {
+  const sheet = getOrCreateSheet_();
   return sheet.getParent().getUrl();
 }
 
@@ -173,7 +206,7 @@ function getSpreadsheetUrl() {
  * @param {string} title - Task title
  * @return {number} - Weight (1-5)
  */
-function getTaskWeight(title) {
+function getTaskWeight_(title) {
   if (!title || typeof title !== 'string') return 1;
 
   const match = title.match(/^!{1,4}/);
@@ -187,7 +220,7 @@ function getTaskWeight(title) {
  * Retrieves timezone from account settings with fallback to default.
  * @return {string} - IANA timezone string
  */
-function getTimezone() {
+function getTimezone_() {
   try {
     return Session.getScriptTimeZone();
   } catch (e) {
@@ -202,7 +235,7 @@ function getTimezone() {
  * @param {Function} callback - Called with (task, listId, listTitle) for each task
  * @return {boolean} - true if completed successfully, false if encountered errors
  */
-function forEachTaskInAllLists(callback) {
+function forEachTaskInAllLists_(callback) {
   let taskListsResult;
   try {
     taskListsResult = Tasks.Tasklists.list();
@@ -234,18 +267,23 @@ function forEachTaskInAllLists(callback) {
         break;
       }
 
-      if (!response || !response.items || !Array.isArray(response.items)) {
-        break;
-      }
+      if (!response) break;
 
-      const tasks = response.items;
+      // A page can come back without items but still carry a next page token.
+      const tasks = Array.isArray(response.items) ? response.items : [];
       for (let j = 0; j < tasks.length; j++) {
         const task = tasks[j];
         if (!task) continue;
         callback(task, listId, listTitle);
       }
 
-      pageToken = response.nextPageToken;
+      const nextToken = response.nextPageToken || null;
+      if (nextToken && nextToken === pageToken) {
+        Logger.log('Task list ' + listId + ' returned the same page token twice.');
+        hadErrors = true;
+        break;
+      }
+      pageToken = nextToken;
     } while (pageToken);
   }
 
@@ -260,7 +298,7 @@ function forEachTaskInAllLists(callback) {
  * @param {number} overdueHour - Hour of day (0-23) when task becomes overdue in target timezone
  * @return {Date} - UTC time representing that deadline
  */
-function getOverdueDeadline(dueDateStr, timezone, overdueHour) {
+function getOverdueDeadline_(dueDateStr, timezone, overdueHour) {
   // Tasks API returns RFC 3339 ("2024-01-31T00:00:00.000Z"); keep the date part only
   const parts = String(dueDateStr).substring(0, 10).split('-');
   const year = parseInt(parts[0], 10);
@@ -287,13 +325,13 @@ function getOverdueDeadline(dueDateStr, timezone, overdueHour) {
  * @param {Date} now - Snapshot timestamp
  * @return {Object} Accumulator object
  */
-function newMetricsAccumulator(now) {
+function newMetricsAccumulator_(now) {
   const sixMonthsCutoff = new Date(now);
   sixMonthsCutoff.setMonth(sixMonthsCutoff.getMonth() + 6);
   return {
     now: now,
     sixMonthsCutoff: sixMonthsCutoff,
-    timezone: getTimezone(),
+    timezone: getTimezone_(),
     deadlineCache: {}, // Map of dueDateStr -> overdueDeadline
     totalOpen: 0,
     totalCompleted: 0,
@@ -308,8 +346,8 @@ function newMetricsAccumulator(now) {
 /**
  * Accumulates a single task into the metrics accumulator.
  */
-function accumulateTask(acc, task, listId, listTitle) {
-  const weight = getTaskWeight(task.title);
+function accumulateTask_(acc, task, listId, listTitle) {
+  const weight = getTaskWeight_(task.title);
   const isSubtask = !!task.parent;
 
   if (task.status === 'completed') {
@@ -335,7 +373,7 @@ function accumulateTask(acc, task, listId, listTitle) {
 
         // Memoize deadline calculation by due date
         if (!acc.deadlineCache[dueDateStr]) {
-          acc.deadlineCache[dueDateStr] = getOverdueDeadline(dueDateStr, acc.timezone, OVERDUE_HOUR);
+          acc.deadlineCache[dueDateStr] = getOverdueDeadline_(dueDateStr, acc.timezone, OVERDUE_HOUR);
         }
         const overdueDeadline = acc.deadlineCache[dueDateStr];
 
@@ -366,7 +404,7 @@ function accumulateTask(acc, task, listId, listTitle) {
  * Builds the snapshot object from a filled accumulator (no persistence).
  * @return {Object} Snapshot object
  */
-function snapshotFromAccumulator(acc) {
+function snapshotFromAccumulator_(acc) {
   return {
     timestamp: acc.now.toISOString(),
     open: acc.totalOpen,
@@ -385,12 +423,12 @@ function snapshotFromAccumulator(acc) {
  * @param {Object} counters - Counter values by key
  * @return {Object} Snapshot object
  */
-function persistSnapshot(acc, counters) {
-  const snapshot = snapshotFromAccumulator(acc);
+function persistSnapshot_(acc, counters) {
+  const snapshot = snapshotFromAccumulator_(acc);
   snapshot.completed += counters.deleted_completed_units;
   snapshot.subtasks_completed += counters.deleted_subtask_units;
 
-  const sheet = getOrCreateSheet();
+  const sheet = getOrCreateSheet_();
   sheet.appendRow([
     snapshot.timestamp,
     snapshot.open,
@@ -403,7 +441,7 @@ function persistSnapshot(acc, counters) {
 
   acc.overdueTasksList.sort((a, b) => b.severity - a.severity);
   const topOverdue = acc.overdueTasksList.slice(0, TOP_OVERDUE_STORAGE_ITEMS);
-  updateTopOverdueSheet(topOverdue);
+  updateTopOverdueSheet_(topOverdue);
 
   return snapshot;
 }
@@ -413,7 +451,7 @@ function persistSnapshot(acc, counters) {
  * Tasks without parseable completed/updated timestamps are never old.
  * @return {boolean}
  */
-function isOldCompletedTask(task, cutoffDate) {
+function isOldCompletedTask_(task, cutoffDate) {
   if (task.status !== 'completed') return false;
 
   if (task.completed) {
@@ -434,8 +472,8 @@ function isOldCompletedTask(task, cutoffDate) {
  * Retrieves or creates the Counters sheet, initialized with zeros.
  * @return {GoogleAppsScript.Spreadsheet.Sheet}
  */
-function getOrCreateCountersSheet() {
-  const spreadsheet = getOrCreateSheet().getParent();
+function getOrCreateCountersSheet_() {
+  const spreadsheet = getOrCreateSheet_().getParent();
   let sheet = spreadsheet.getSheetByName(COUNTERS_SHEET_NAME);
 
   if (!sheet) {
@@ -449,20 +487,39 @@ function getOrCreateCountersSheet() {
 }
 
 /**
- * Reads the counters. Missing keys count as 0. An unreadable value throws,
+ * Maps each counter key to its row. Rows are found by key, so inserted or
+ * reordered rows do not matter. A missing or duplicated key throws: guessing
+ * would silently change `completed`.
+ * @return {Object} Row number by key
+ */
+function findCounterRows_(sheet) {
+  const rowsByKey = {};
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, 1).getValues().forEach(([key], i) => {
+      if (COUNTER_KEYS.indexOf(key) === -1) return;
+      if (rowsByKey[key]) throw new Error('Counters sheet: duplicate key ' + key);
+      rowsByKey[key] = i + 2;
+    });
+  }
+  COUNTER_KEYS.forEach(key => {
+    if (!rowsByKey[key]) throw new Error('Counters sheet: missing key ' + key);
+  });
+  return rowsByKey;
+}
+
+/**
+ * Reads the counters. A missing, duplicated or unreadable entry throws,
  * because treating it as 0 would silently lower `completed`.
  * @return {Object} Counter values by key
  */
-function readCounters() {
-  const sheet = getOrCreateCountersSheet();
+function readCounters_() {
+  const sheet = getOrCreateCountersSheet_();
+  const rowsByKey = findCounterRows_(sheet);
   const counters = {};
-  COUNTER_KEYS.forEach(key => { counters[key] = 0; });
 
-  const lastRow = sheet.getLastRow();
-  if (lastRow <= 1) return counters;
-
-  sheet.getRange(2, 1, lastRow - 1, 2).getValues().forEach(([key, value]) => {
-    if (COUNTER_KEYS.indexOf(key) === -1) return;
+  COUNTER_KEYS.forEach(key => {
+    const value = sheet.getRange(rowsByKey[key], 2).getValue();
     if (value === '' || !isFinite(Number(value)) || Number(value) < 0) {
       throw new Error('Counters sheet: invalid value for ' + key + ': "' + value + '"');
     }
@@ -473,13 +530,16 @@ function readCounters() {
 }
 
 /**
- * Writes all counters in one call and flushes immediately.
+ * Writes all counters, each into the row of its key, and flushes immediately.
  * @param {Object} counters - Counter values by key
  * @param {Date} now
  */
-function writeCounters(counters, now) {
-  const rows = COUNTER_KEYS.map(key => [key, counters[key], now.toISOString()]);
-  getOrCreateCountersSheet().getRange(2, 1, rows.length, COUNTERS_HEADERS.length).setValues(rows);
+function writeCounters_(counters, now) {
+  const sheet = getOrCreateCountersSheet_();
+  const rowsByKey = findCounterRows_(sheet);
+  COUNTER_KEYS.forEach(key => {
+    sheet.getRange(rowsByKey[key], 2, 1, 2).setValues([[counters[key], now.toISOString()]]);
+  });
   SpreadsheetApp.flush();
 }
 
@@ -490,21 +550,21 @@ function writeCounters(counters, now) {
  * @param {Date|null} cutoffDate - null accumulates everything
  * @return {Object} {complete, candidates, childCounts}
  */
-function scanTasks(acc, cutoffDate) {
+function scanTasks_(acc, cutoffDate) {
   const candidates = [];
   const childCounts = {}; // 'listId/parentId' -> number of subtasks present
 
-  const complete = forEachTaskInAllLists((task, listId, listTitle) => {
+  const complete = forEachTaskInAllLists_((task, listId, listTitle) => {
     if (task.deleted) return;
     if (task.parent) {
       const key = listId + '/' + task.parent;
       childCounts[key] = (childCounts[key] || 0) + 1;
     }
-    if (cutoffDate && isOldCompletedTask(task, cutoffDate)) {
+    if (cutoffDate && isOldCompletedTask_(task, cutoffDate)) {
       candidates.push({ task: task, listId: listId, listTitle: listTitle });
       return;
     }
-    accumulateTask(acc, task, listId, listTitle);
+    accumulateTask_(acc, task, listId, listTitle);
   });
 
   return { complete: complete, candidates: candidates, childCounts: childCounts };
@@ -516,7 +576,7 @@ function scanTasks(acc, cutoffDate) {
  * never matters whether deleting a parent also deletes its subtasks.
  * @return {Array<Object>} Candidates in deletion order
  */
-function selectTasksToDelete(candidates, childCounts, max) {
+function selectTasksToDelete_(candidates, childCounts, max) {
   const age = item => new Date(item.task.completed || item.task.updated).getTime();
   const sorted = candidates.slice().sort((a, b) => age(a) - age(b));
   const isParent = item => !!childCounts[item.listId + '/' + item.task.id];
@@ -539,17 +599,43 @@ function selectTasksToDelete(candidates, childCounts, max) {
 }
 
 /**
- * Deletes the selected old tasks and accumulates every candidate that remains.
+ * True when Google no longer has the task (used after a remove call threw).
+ * Any other error means we do not know, so the task counts as still present.
+ */
+function isTaskGone_(listId, taskId) {
+  try {
+    const task = Tasks.Tasks.get(listId, taskId);
+    return !task || task.deleted === true;
+  } catch (err) {
+    return /not found|404/i.test(String(err));
+  }
+}
+
+/**
+ * Deletes old completed tasks and accumulates every candidate that remains.
+ * The scan can be minutes old and the user may have edited tasks since, so the
+ * selection is made again from a fresh scan. Only tasks that were candidates in
+ * both scans are deleted.
  * @return {Object} {count, units, subtaskUnits} actually deleted
  */
-function deleteOldTasks(acc, scan, startMs) {
+function deleteOldTasks_(acc, scan, startMs, cutoffDate) {
   const deleted = { count: 0, units: 0, subtaskUnits: 0 };
   const removed = new Set();
-  const childrenLeft = Object.assign({}, scan.childCounts);
+  let selected = [];
+  let childrenLeft = {};
 
-  const selected = Date.now() - startMs < DELETE_START_LIMIT_MS
-    ? selectTasksToDelete(scan.candidates, scan.childCounts, DELETE_MAX_PER_RUN)
-    : [];
+  if (scan.candidates.length > 0 && Date.now() - startMs < DELETE_START_LIMIT_MS) {
+    const fresh = scanTasks_(newMetricsAccumulator_(new Date()), cutoffDate);
+    if (fresh.complete) {
+      const keyOf = item => item.listId + '/' + item.task.id;
+      const scanned = new Set(scan.candidates.map(keyOf));
+      const stillOld = fresh.candidates.filter(item => scanned.has(keyOf(item)));
+      selected = selectTasksToDelete_(stillOld, fresh.childCounts, DELETE_MAX_PER_RUN);
+      childrenLeft = Object.assign({}, fresh.childCounts);
+    } else {
+      Logger.log('Fresh scan before deleting was incomplete; deleting nothing this run.');
+    }
+  }
 
   for (let i = 0; i < selected.length; i++) {
     if (Date.now() - startMs > DELETE_STOP_LIMIT_MS) break;
@@ -561,11 +647,13 @@ function deleteOldTasks(acc, scan, startMs) {
       Tasks.Tasks.remove(item.listId, item.task.id);
     } catch (err) {
       Logger.log('Failed to delete task ' + item.task.id + ': ' + err);
-      continue;
+      // The call can throw after Google deleted the task (timeout). Counting it
+      // as present would lower `completed` for good.
+      if (!isTaskGone_(item.listId, item.task.id)) continue;
     }
 
-    removed.add(item);
-    const weight = getTaskWeight(item.task.title);
+    removed.add(item.listId + '/' + item.task.id);
+    const weight = getTaskWeight_(item.task.title);
     deleted.count++;
     deleted.units += weight;
     if (item.task.parent) {
@@ -575,8 +663,8 @@ function deleteOldTasks(acc, scan, startMs) {
   }
 
   scan.candidates
-    .filter(item => !removed.has(item))
-    .forEach(item => accumulateTask(acc, item.task, item.listId, item.listTitle));
+    .filter(item => !removed.has(item.listId + '/' + item.task.id))
+    .forEach(item => accumulateTask_(acc, item.task, item.listId, item.listTitle));
 
   return deleted;
 }
@@ -584,7 +672,7 @@ function deleteOldTasks(acc, scan, startMs) {
 /**
  * @return {Date} Tasks completed before this are old enough to delete.
  */
-function getDeleteCutoff(now) {
+function getDeleteCutoff_(now) {
   return new Date(now.getTime() - DELETE_CUTOFF_WEEKS * 7 * 24 * 60 * 60 * 1000);
 }
 
@@ -597,14 +685,14 @@ function getDeleteCutoff(now) {
  * @param {Object} [options] - {allowDelete: boolean}; only pass true under the lock
  * @return {Object} - snapshot object plus deletedThisRun
  */
-function ingestTaskMetricsInternal(options) {
+function ingestTaskMetricsInternal_(options) {
   const startMs = Date.now();
   const now = new Date();
-  const counters = readCounters();
-  const deleting = !!(options && options.allowDelete) && isAutoDeleteEnabled();
+  const counters = readCounters_();
+  const deleting = !!(options && options.allowDelete) && isAutoDeleteEnabled_();
 
-  const acc = newMetricsAccumulator(now);
-  const scan = scanTasks(acc, deleting ? getDeleteCutoff(now) : null);
+  const acc = newMetricsAccumulator_(now);
+  const scan = scanTasks_(acc, deleting ? getDeleteCutoff_(now) : null);
   if (!scan.complete) {
     // Never persist partial data: it would show up as a bogus drop in the charts.
     throw new Error('Could not read all task lists; snapshot skipped.');
@@ -612,7 +700,7 @@ function ingestTaskMetricsInternal(options) {
 
   let deletedThisRun = 0;
   if (deleting) {
-    const deleted = deleteOldTasks(acc, scan, startMs);
+    const deleted = deleteOldTasks_(acc, scan, startMs, getDeleteCutoff_(now));
     deletedThisRun = deleted.count;
 
     if (deleted.count > 0 || counters.last_run_deleted_count > 0) {
@@ -624,11 +712,11 @@ function ingestTaskMetricsInternal(options) {
       Logger.log('[AUTO_DELETE] Deleted ' + deleted.count + ' tasks. Counters: ' +
         JSON.stringify(counters));
       // Saved before the snapshot: it is the record of what is really gone.
-      writeCounters(counters, now);
+      writeCounters_(counters, now);
     }
   }
 
-  const snapshot = persistSnapshot(acc, counters);
+  const snapshot = persistSnapshot_(acc, counters);
   snapshot.deletedThisRun = deletedThisRun;
   return snapshot;
 }
@@ -639,8 +727,8 @@ function ingestTaskMetricsInternal(options) {
  * @return {Object} - {success: true, result: snapshot} or {success: false, error: string}
  */
 function ingestTaskMetrics() {
-  return withScriptLock(TIMEOUT_TRIGGER_MS,
-    () => ingestTaskMetricsInternal({ allowDelete: true }));
+  return withScriptLock_(TIMEOUT_TRIGGER_MS,
+    () => ingestTaskMetricsInternal_({ allowDelete: true }));
 }
 
 /**
@@ -649,10 +737,10 @@ function ingestTaskMetrics() {
  */
 function dryRunAutoDelete() {
   const now = new Date();
-  const scan = scanTasks(newMetricsAccumulator(now), getDeleteCutoff(now));
+  const scan = scanTasks_(newMetricsAccumulator_(now), getDeleteCutoff_(now));
   if (!scan.complete) throw new Error('Could not read all task lists.');
 
-  const selected = selectTasksToDelete(scan.candidates, scan.childCounts, DELETE_MAX_PER_RUN);
+  const selected = selectTasksToDelete_(scan.candidates, scan.childCounts, DELETE_MAX_PER_RUN);
   Logger.log('[DRY_RUN] ' + scan.candidates.length + ' old completed tasks, ' +
     selected.length + ' would be deleted in the next run.');
   selected.forEach(item => {
@@ -664,7 +752,7 @@ function dryRunAutoDelete() {
 /**
  * @return {boolean} Whether ingests delete old completed tasks.
  */
-function isAutoDeleteEnabled() {
+function isAutoDeleteEnabled_() {
   return PropertiesService.getScriptProperties().getProperty(AUTO_DELETE_PROP_KEY) === 'true';
 }
 
@@ -674,6 +762,7 @@ function isAutoDeleteEnabled() {
  * @return {boolean} New state
  */
 function setAutoDeleteEnabled(enable) {
+  requireBoolean_(enable, 'enable');
   PropertiesService.getScriptProperties()
     .setProperty(AUTO_DELETE_PROP_KEY, enable ? 'true' : 'false');
   return !!enable;
@@ -684,8 +773,8 @@ function setAutoDeleteEnabled(enable) {
  * The sheet retains TOP_OVERDUE_STORAGE_ITEMS tasks for human inspection.
  * @param {Array<Object>} topOverdueTasks - Array of top overdue task objects
  */
-function updateTopOverdueSheet(topOverdueTasks) {
-  const sheet = getOrCreateTopOverdueSheet();
+function updateTopOverdueSheet_(topOverdueTasks) {
+  const sheet = getOrCreateTopOverdueSheet_();
   const lastRow = sheet.getLastRow();
   const columnCount = TOP_OVERDUE_HEADERS.length;
 
@@ -714,6 +803,11 @@ function updateTopOverdueSheet(topOverdueTasks) {
     if (sheet.getMaxRows() < requiredRows) {
       sheet.insertRowsAfter(sheet.getMaxRows(), requiredRows - sheet.getMaxRows());
     }
+    // Text columns are stored as plain text. Otherwise a title starting with "=" becomes a
+    // formula and one like "3/4" becomes a date.
+    TOP_OVERDUE_TEXT_COLUMNS.forEach(column => {
+      sheet.getRange(2, column, rows.length, 1).setNumberFormat('@');
+    });
     sheet.getRange(2, 1, rows.length, columnCount).setValues(rows);
   }
 }
@@ -724,7 +818,7 @@ function updateTopOverdueSheet(topOverdueTasks) {
  * @return {Object} { headers: string[], rows: Array<Array<any>>, sheetUrl: string, triggerActive: boolean, topOverdueTasksTopX: Array<Object> }
  */
 function getDashboardData(isRetry) {
-  const sheet = getOrCreateSheet();
+  const sheet = getOrCreateSheet_();
   const sheetUrl = sheet.getParent().getUrl();
   const lastRow = sheet.getLastRow();
   const lastCol = sheet.getLastColumn();
@@ -733,8 +827,17 @@ function getDashboardData(isRetry) {
     if (isRetry) {
       throw new Error('Metrics sheet is still empty after initial ingestion.');
     }
-    // Auto-init: runs without the lock, so it must never delete tasks.
-    ingestTaskMetricsInternal();
+    // Auto-init. Never deletes tasks. Takes the lock (unless the caller holds it) and
+    // checks again inside it, so two tabs cannot both write the first row.
+    const fillIfEmpty = () => {
+      if (getOrCreateSheet_().getLastRow() <= 1) ingestTaskMetricsInternal_();
+    };
+    if (lockHeld_) {
+      fillIfEmpty();
+    } else {
+      const locked = withScriptLock_(TIMEOUT_INTERACTIVE_MS, fillIfEmpty);
+      if (!locked.success) throw new Error(locked.error);
+    }
     return getDashboardData(true);
   }
 
@@ -765,15 +868,15 @@ function getDashboardData(isRetry) {
   }
 
   // Fetch top overdue tasks for dashboard display (limited to TOP_OVERDUE_DISPLAY_ITEMS)
-  const topOverdueTasksForDisplay = getTopOverdueTasksForDisplay();
+  const topOverdueTasksForDisplay = getTopOverdueTasksForDisplay_();
 
   return {
     headers: headers,
     rows: validRows,
     sheetUrl: sheetUrl,
-    triggerActive: isTriggerActive(),
-    autoDeleteActive: isAutoDeleteEnabled(),
-    deletedTaskCount: getDeletedTaskCount(),
+    triggerActive: isTriggerActive_(),
+    autoDeleteActive: isAutoDeleteEnabled_(),
+    deletedTaskCount: getDeletedTaskCount_(),
     topOverdueTasksTopX: topOverdueTasksForDisplay
   };
 }
@@ -782,11 +885,11 @@ function getDashboardData(isRetry) {
  * Number of tasks deleted so far, without creating the Counters sheet.
  * @return {number|null} null if it cannot be read
  */
-function getDeletedTaskCount() {
+function getDeletedTaskCount_() {
   try {
-    const spreadsheet = getOrCreateSheet().getParent();
+    const spreadsheet = getOrCreateSheet_().getParent();
     return spreadsheet.getSheetByName(COUNTERS_SHEET_NAME)
-      ? readCounters().deleted_task_count
+      ? readCounters_().deleted_task_count
       : 0;
   } catch (e) {
     Logger.log('Error reading counters: ' + e);
@@ -800,9 +903,9 @@ function getDeletedTaskCount() {
  * Reads from the Top Overdue sheet, which may contain more tasks for human inspection.
  * @return {Array<Object>} Top overdue tasks to display or empty array if none exist
  */
-function getTopOverdueTasksForDisplay() {
+function getTopOverdueTasksForDisplay_() {
   try {
-    const sheet = getOrCreateTopOverdueSheet();
+    const sheet = getOrCreateTopOverdueSheet_();
     const lastRow = sheet.getLastRow();
 
     if (lastRow <= 1) {
@@ -817,14 +920,17 @@ function getTopOverdueTasksForDisplay() {
       if (!row || !row[0]) continue;
 
       tasks.push({
-        taskId: row[0] || '',
-        taskListId: row[1] || '',
-        taskListName: row[2] || '',
-        title: row[3] || '',
-        dueDate: row[4] || '',
+        taskId: String(row[0]),
+        taskListId: String(row[1] || ''),
+        taskListName: String(row[2] || ''),
+        title: String(row[3] || ''),
+        // Older rows may hold a real date; the page needs a plain value.
+        dueDate: row[4] instanceof Date
+          ? Utilities.formatDate(row[4], getTimezone_(), 'yyyy-MM-dd')
+          : String(row[4] || ''),
         overdueDuration: isNaN(Number(row[5])) ? 0 : Number(row[5]),
         severity: isNaN(Number(row[6])) ? 0 : Number(row[6]),
-        parent: row[7] || ''
+        parent: String(row[7] || '')
       });
     }
 
@@ -841,8 +947,8 @@ function getTopOverdueTasksForDisplay() {
  *   or {success: false, error: string}.
  */
 function syncNow() {
-  const result = withScriptLock(TIMEOUT_INTERACTIVE_MS, () => {
-    const snapshot = ingestTaskMetricsInternal({ allowDelete: true });
+  const result = withScriptLock_(TIMEOUT_INTERACTIVE_MS, () => {
+    const snapshot = ingestTaskMetricsInternal_({ allowDelete: true });
     return { data: getDashboardData(), deletedThisRun: snapshot.deletedThisRun };
   });
 
@@ -867,10 +973,10 @@ function syncNow() {
  * @param {string|Date} timestamp
  * @return {string|null}
  */
-function extractCalendarDate(timestamp) {
+function extractCalendarDate_(timestamp) {
   const d = new Date(timestamp);
   if (isNaN(d.getTime())) return null;
-  return Utilities.formatDate(d, getTimezone(), 'yyyy-MM-dd');
+  return Utilities.formatDate(d, getTimezone_(), 'yyyy-MM-dd');
 }
 
 /**
@@ -883,14 +989,14 @@ function extractCalendarDate(timestamp) {
  * @param {string} mode - Either "daily" or "hourly"
  * @return {Object} { success: boolean, totalBefore: number, totalAfter: number, totalRemoved: number, percentageRemoved: number, durationMs: number, message?: string, error?: string }
  */
-function compressSheetData(mode) {
+function compressSheetData_(mode) {
   const startTime = Date.now();
   
-  const result = withScriptLock(TIMEOUT_INTERACTIVE_MS, () => {
+  const result = withScriptLock_(TIMEOUT_INTERACTIVE_MS, () => {
     const isDaily = mode === 'daily';
     const logPrefix = isDaily ? '[PRUNE]' : '[DOWNSAMPLE]';
 
-    const sheet = getOrCreateSheet();
+    const sheet = getOrCreateSheet_();
     const lastRow = sheet.getLastRow();
     const totalDataRowsBefore = Math.max(0, lastRow - 1);
 
@@ -944,7 +1050,7 @@ function compressSheetData(mode) {
         if (isNaN(dateObj.getTime())) continue;
         const rowNumber = i + 2;
         if (dateObj.getTime() >= cutoffTimestamp) continue; // Skip recent data
-        const dateKey = extractCalendarDate(dateObj);
+        const dateKey = extractCalendarDate_(dateObj);
         if (!dateKey) continue;
         if (seenBuckets[dateKey]) {
           rowsToDelete.push(rowNumber);
@@ -1012,11 +1118,15 @@ function compressSheetData(mode) {
       };
     }
 
-    // Batch delete rows in reverse order to avoid index shifting
-    rowsToDelete.sort((a, b) => b - a);
-    for (let i = 0; i < rowsToDelete.length; i++) {
-      sheet.deleteRow(rowsToDelete[i]);
-    }
+    // One read, one write and one delete. Deleting row by row takes hundreds of
+    // slow calls and can run into the 6-minute limit on a large sheet.
+    const deleteSet = new Set(rowsToDelete);
+    const lastColumn = sheet.getLastColumn();
+    const allRows = sheet.getRange(2, 1, totalDataRowsBefore, lastColumn).getValues();
+    const keptRows = allRows.filter((_, i) => !deleteSet.has(i + 2));
+    sheet.getRange(2, 1, keptRows.length, lastColumn).setValues(keptRows);
+    sheet.deleteRows(2 + keptRows.length, deleteSet.size);
+    SpreadsheetApp.flush();
 
     const totalDataRowsAfter = Math.max(0, sheet.getLastRow() - 1);
     const totalRemoved = totalDataRowsBefore - totalDataRowsAfter;
@@ -1036,7 +1146,7 @@ function compressSheetData(mode) {
     };
   });
 
-  // Unwrap the withScriptLock result
+  // Unwrap the withScriptLock_ result
   if (!result.success) {
     return {
       success: false,
@@ -1054,22 +1164,22 @@ function compressSheetData(mode) {
 
 /**
  * Reduces all rows older than 1 year (365 days) to 1 snapshot per calendar day.
- * Public wrapper for compressSheetData('daily').
+ * Public wrapper for compressSheetData_('daily').
  * @return {Object}
  */
 function pruneDataOlderThan1Year() {
-  return compressSheetData('daily');
+  return compressSheetData_('daily');
 }
 
 /**
  * Downsamples the last 365 days of snapshot rows with an age-based policy
  * (latest wins): 1 entry per 30 minutes (0-3 days), per 60 minutes (3-7
  * days), per 3 hours (7-365 days). Public wrapper for
- * compressSheetData('hourly').
+ * compressSheetData_('hourly').
  * @return {Object}
  */
 function downsampleLastYearToHourly() {
-  return compressSheetData('hourly');
+  return compressSheetData_('hourly');
 }
 
 /**
@@ -1083,7 +1193,7 @@ function getScriptProjectId() {
  * Checks if the automated background trigger is installed and property enabled.
  * @return {boolean}
  */
-function isTriggerActive() {
+function isTriggerActive_() {
   const scriptProps = PropertiesService.getScriptProperties();
   const propVal = scriptProps.getProperty(AUTO_SYNC_PROP_KEY);
   if (propVal !== null) {
@@ -1103,31 +1213,40 @@ function isTriggerActive() {
 /**
  * Ensures AUTO_SYNC_ENABLED property and background trigger are initialized by default.
  */
-function ensureAutoSyncDefault() {
-  const scriptProps = PropertiesService.getScriptProperties();
-  const propVal = scriptProps.getProperty(AUTO_SYNC_PROP_KEY);
+function ensureAutoSyncDefault_() {
+  if (!autoSyncSetupNeeded_()) return; // common case: no lock, no delay while an ingest runs
 
-  if (propVal === null) {
-    // First time setup: set property to 'true' and install trigger
-    scriptProps.setProperty(AUTO_SYNC_PROP_KEY, 'true');
-    setTriggerEnabled(true);
-  } else if (propVal === 'true') {
-    // Ensure trigger actually exists if property is true
-    const triggers = ScriptApp.getProjectTriggers();
-    let triggerExists = false;
-    for (let i = 0; i < triggers.length; i++) {
-      if (triggers[i].getHandlerFunction() === 'ingestTaskMetrics') {
-        triggerExists = true;
-        break;
-      }
-    }
-    if (!triggerExists) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(TIMEOUT_INTERACTIVE_MS)) return; // the next page load retries
+  try {
+    // Another tab may have finished the setup while we waited.
+    if (!autoSyncSetupNeeded_()) return;
+
+    const scriptProps = PropertiesService.getScriptProperties();
+    if (scriptProps.getProperty(AUTO_SYNC_PROP_KEY) === null) {
+      // First time setup: set property to 'true' and install trigger
+      scriptProps.setProperty(AUTO_SYNC_PROP_KEY, 'true');
+      setTriggerEnabled(true);
+    } else {
       ScriptApp.newTrigger('ingestTaskMetrics')
         .timeBased()
         .everyHours(3)
         .create();
     }
+  } finally {
+    lock.releaseLock();
   }
+}
+
+/**
+ * @return {boolean} True if the default auto-sync setting or its trigger is missing.
+ */
+function autoSyncSetupNeeded_() {
+  const propVal = PropertiesService.getScriptProperties().getProperty(AUTO_SYNC_PROP_KEY);
+  if (propVal === null) return true;
+  if (propVal !== 'true') return false;
+  return !ScriptApp.getProjectTriggers()
+    .some(trigger => trigger.getHandlerFunction() === 'ingestTaskMetrics');
 }
 
 /**
@@ -1136,6 +1255,7 @@ function ensureAutoSyncDefault() {
  * @return {boolean} New active state
  */
 function setTriggerEnabled(enable) {
+  requireBoolean_(enable, 'enable');
   const scriptProps = PropertiesService.getScriptProperties();
   scriptProps.setProperty(AUTO_SYNC_PROP_KEY, enable ? 'true' : 'false');
 

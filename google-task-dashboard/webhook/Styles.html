@@ -6,12 +6,13 @@
     --danger: #d93025;
     --danger-dark: #b31412;
     --warning: #e37400;
+    --warning-text: #b06000; /* caution text: #e37400 is only 3.1:1 on white */
     --severity: #a142f4;
     --bg: #f8f9fa;
     --surface: #ffffff;
     --border: #dadce0;
     --text: #202124;
-    --text-muted: #5f6368;
+    --text-muted: #4d5156;
     --radius: 12px;
   }
 
@@ -248,11 +249,11 @@
   .card.status-warning::before { background: var(--danger); }
 
   .value.status-good { color: var(--success); }
-  .value.status-caution { color: var(--warning); }
+  .value.status-caution { color: var(--warning-text); }
   .value.status-warning { color: var(--danger); }
 
   span.status-good { color: var(--success); font-weight: 600; }
-  span.status-caution { color: var(--warning); font-weight: 600; }
+  span.status-caution { color: var(--warning-text); font-weight: 600; }
   span.status-warning { color: var(--danger); font-weight: 600; }
 
   .card .label {
@@ -391,7 +392,7 @@
     font-size: 11px;
     text-transform: uppercase;
     background: #e8f0fe;
-    color: var(--primary);
+    color: var(--primary-dark);
     padding: 3px 8px;
     border-radius: 4px;
     font-weight: 700;
@@ -424,7 +425,7 @@
   .danger-zone-summary {
     cursor: pointer;
     font-size: 14px;
-    color: var(--danger);
+    color: var(--danger-dark);
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -645,6 +646,9 @@
 
   /* Overdue Tasks List */
   .overdue-tasks-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -761,6 +765,33 @@
       max-width: 100%;
       width: 100%;
     }
+
+    /* Larger touch targets */
+    .pill {
+      min-height: 40px;
+      padding: 10px 14px;
+    }
+
+    .auto-fetch-interval select {
+      min-height: 36px;
+    }
+
+    .notification-dismiss {
+      min-width: 32px;
+      min-height: 32px;
+    }
+  }
+
+  /* Phones: icon-only link buttons keep the header short */
+  @media (max-width: 480px) {
+    .header-actions .btn-label {
+      display: none;
+    }
+
+    .header-actions .btn-secondary[aria-label] {
+      flex: 0 0 auto;
+      min-width: 44px;
+    }
   }
 
   /* Mobile: increase opacity to reduce landscape clutter, keep readability primary */
@@ -771,6 +802,40 @@
       background: rgba(240, 248, 255, 0.92);
       backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
+    }
+
+    .danger-zone-panel {
+      background: rgba(255, 251, 250, 0.92);
+    }
+
+    .panel {
+      padding: 16px;
+    }
+
+    .panel-header {
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+  }
+
+  /* Visible keyboard focus on every control, also over the night sky */
+  .btn:focus-visible,
+  .pill:focus-visible,
+  .toggle-pill:focus-within,
+  summary:focus-visible,
+  select:focus-visible,
+  .notification-dismiss:focus-visible {
+    outline: 3px solid var(--primary);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 5px #ffffff;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation: none !important;
+      transition: none !important;
     }
   }
 
