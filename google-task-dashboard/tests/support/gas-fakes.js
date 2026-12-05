@@ -118,6 +118,7 @@ function createSpreadsheet(id, firstSheetName) {
  * @param {Array<Object>} [options.tasks] - Tasks in the single task list 'L'
  * @param {boolean} [options.withSpreadsheet=true] - false: no SPREADSHEET_ID configured
  * @param {Array<Array<any>>} [options.metricsRows] - Initial Metrics sheet rows
+ * @param {string} [options.timezone='UTC'] - Script time zone (IANA name)
  * @param {Object} [options.clock] - From createClock(); defaults to FIXED_NOW
  */
 function createWorld(options = {}) {
@@ -135,6 +136,8 @@ function createWorld(options = {}) {
     pageOverride: null,
     onRemove: null,
     logs: [],
+    timezone: options.timezone || 'UTC',
+    html: null, // what doGet rendered
     triggers: [], // handler names of installed triggers
     lockHeld: false,
     lockHeldByOther: false,
@@ -185,15 +188,34 @@ function createWorld(options = {}) {
         releaseLock: () => { w.lockHeld = false; }
       })
     },
-    Session: { getScriptTimeZone: () => 'UTC' },
-    // Only the patterns Code.js uses; the timezone is always treated as UTC.
+    Session: { getScriptTimeZone: () => w.timezone },
+    // Only the patterns Code.js uses. Uses Intl, so real time zones and DST work.
     Utilities: {
       formatDate: (d, tz, pattern) => {
-        const iso = d.toISOString();
-        if (pattern === 'HH:mm') return iso.slice(11, 16);
-        if (pattern === 'yyyy-MM-dd') return iso.slice(0, 10);
+        const parts = Object.fromEntries(
+          new Intl.DateTimeFormat('en-CA', {
+            timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit'
+          }).formatToParts(d).map((p) => [p.type, p.value])
+        );
+        if (pattern === 'HH:mm') return parts.hour + ':' + parts.minute;
+        if (pattern === 'yyyy-MM-dd') return parts.year + '-' + parts.month + '-' + parts.day;
         throw new Error('Unsupported pattern in fake: ' + pattern);
       }
+    },
+    HtmlService: {
+      createTemplateFromFile: (name) => ({
+        evaluate: () => {
+          const page = { template: name, title: null, meta: {} };
+          w.html = page;
+          const output = {
+            setTitle: (t) => { page.title = t; return output; },
+            addMetaTag: (k, v) => { page.meta[k] = v; return output; }
+          };
+          return output;
+        }
+      }),
+      createHtmlOutputFromFile: (name) => ({ getContent: () => '<!-- ' + name + ' -->' })
     },
     ScriptApp: {
       getProjectTriggers: () => w.triggers.map((fn) => ({ getHandlerFunction: () => fn, fn })),

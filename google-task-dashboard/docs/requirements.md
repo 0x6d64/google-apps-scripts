@@ -50,6 +50,8 @@ call any function without that suffix. A test checks this list.
   passed. Because the Tasks API does not expose the time-of-day component, the
   effective deadline is 21:00 on the due calendar date, using the Apps Script
   project timezone (`Europe/Bucharest` in `appsscript.json`).
+- The deadline lookup works for time zones from UTC-2 eastwards (21:00 local must fall on the
+  due date in UTC), which includes `Europe/Bucharest`; zones further west are not supported.
 - Tasks due today are not overdue before 21:00; tasks due on an earlier
   calendar date are overdue throughout the current day. Tasks without a due
   date are never overdue.
