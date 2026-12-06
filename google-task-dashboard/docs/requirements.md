@@ -152,7 +152,9 @@ call any function without that suffix. A test checks this list.
 - Top Overdue section: displays the 5 most severe overdue tasks from the
   Top Overdue sheet (which stores up to 20); a "more" button shows 10. Ordered by
   individual severity (weight × √days), not by duration. Each task shows title,
-  due date, list name, overdue duration, and a "Severity" label with the score. Section is hidden when no overdue tasks are
+  due date, list name, overdue duration, and a "Severity" label with the score.
+  The title opens the task's `webViewLink` (stored in column 9 of the sheet) in a new
+  tab; only https links on google.com are used, otherwise the title is plain text. Section is hidden when no overdue tasks are
   available.
 - Backlog ETA card uses status colors: green (<=14 days), yellow (<=30 days),
   red (>30 days).

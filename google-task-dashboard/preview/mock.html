@@ -129,6 +129,7 @@
         deletedTaskCount: 12,
         topOverdueTasksTopX: Array.from({ length: 10 }, (_, i) => ({
           title: i === 0 ? '!! Sample overdue task' : 'Another sample task ' + (i + 1),
+          webViewLink: i < 8 ? 'https://tasks.google.com/task/sample' + i : '',
           overdueDuration: 12.4 - i,
           severity: Math.round((10.6 - i) * 10) / 10
         }))

@@ -8,7 +8,7 @@ const PAGE_FETCH_LIMIT = 100; // Tasks API maximum per page
 const SHEET_HEADERS = ['timestamp', 'open', 'completed', 'overdue', 'overdue_severity', 'subtasks_open', 'subtasks_completed'];
 const TOP_OVERDUE_STORAGE_ITEMS = 20; // Rows retained in Top Overdue sheet
 const TOP_OVERDUE_DISPLAY_ITEMS = 10; // Tasks sent to the dashboard (it shows 5 until "more")
-const TOP_OVERDUE_HEADERS = ['taskId', 'taskListId', 'taskListName', 'title', 'dueDate', 'overdueDuration', 'severity', 'parent'];
+const TOP_OVERDUE_HEADERS = ['taskId', 'taskListId', 'taskListName', 'title', 'dueDate', 'overdueDuration', 'severity', 'parent', 'webViewLink'];
 const OVERDUE_HOUR = 21;
 const DEFAULT_TIMEZONE = 'Europe/Bucharest';
 const TIMEOUT_INTERACTIVE_MS = 5000; // 5s for user-clicked operations
@@ -26,7 +26,7 @@ const DELETE_MAX_PER_RUN = 50;
 const DELETE_START_LIMIT_MS = 3.5 * 60 * 1000;
 const DELETE_STOP_LIMIT_MS = 4.5 * 60 * 1000;
 // Top Overdue columns that hold text: ids, list name, title, due date, parent.
-const TOP_OVERDUE_TEXT_COLUMNS = [1, 2, 3, 4, 5, 8];
+const TOP_OVERDUE_TEXT_COLUMNS = [1, 2, 3, 4, 5, 8, 9];
 const COUNTERS_SHEET_NAME = 'Counters';
 const COUNTERS_HEADERS = ['key', 'value', 'updated_at'];
 const COUNTER_KEYS = [
@@ -392,7 +392,8 @@ function accumulateTask_(acc, task, listId, listTitle) {
             dueDate: dueDateStr,
             overdueDuration: daysOverdue,
             severity: Number(severity.toFixed(2)),
-            parent: task.parent || ''
+            parent: task.parent || '',
+            webViewLink: task.webViewLink || ''
           });
         }
       }
@@ -778,6 +779,9 @@ function updateTopOverdueSheet_(topOverdueTasks) {
   const lastRow = sheet.getLastRow();
   const columnCount = TOP_OVERDUE_HEADERS.length;
 
+  // Sheets created before the link column existed only have 8 headers.
+  sheet.getRange(1, 1, 1, columnCount).setValues([TOP_OVERDUE_HEADERS]);
+
   // Clear previous rows instead of deleting them: deleteRows permanently shrinks
   // the sheet grid, eventually leaving no non-frozen rows to delete (Sheets
   // rejects that with "not possible to delete all non-frozen rows").
@@ -794,7 +798,8 @@ function updateTopOverdueSheet_(topOverdueTasks) {
     task.dueDate,
     Number(task.overdueDuration.toFixed(2)),
     task.severity,
-    task.parent || ''
+    task.parent || '',
+    task.webViewLink || ''
   ]);
 
   if (rows.length > 0) {
@@ -912,7 +917,7 @@ function getTopOverdueTasksForDisplay_() {
       return [];
     }
 
-    const rawValues = sheet.getRange(2, 1, Math.min(TOP_OVERDUE_DISPLAY_ITEMS, lastRow - 1), 8).getValues();
+    const rawValues = sheet.getRange(2, 1, Math.min(TOP_OVERDUE_DISPLAY_ITEMS, lastRow - 1), TOP_OVERDUE_HEADERS.length).getValues();
     const tasks = [];
 
     for (let i = 0; i < rawValues.length; i++) {
@@ -930,7 +935,8 @@ function getTopOverdueTasksForDisplay_() {
           : String(row[4] || ''),
         overdueDuration: isNaN(Number(row[5])) ? 0 : Number(row[5]),
         severity: isNaN(Number(row[6])) ? 0 : Number(row[6]),
-        parent: String(row[7] || '')
+        parent: String(row[7] || ''),
+        webViewLink: String(row[8] || '')
       });
     }
 
