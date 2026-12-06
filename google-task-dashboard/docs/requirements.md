@@ -83,7 +83,7 @@ call any function without that suffix. A test checks this list.
   file. Include task ID, task list ID, task list name, title, due date,
   overdue duration, individual severity, and parent task ID. Sheet is retained
   for human inspection and future extensibility.
-- `getDashboardData()` reads the top 5 overdue tasks from the Top Overdue
+- `getDashboardData()` reads the top 10 overdue tasks from the Top Overdue
   sheet (display limit) for dashboard rendering. If no overdue tasks exist,
   the section is hidden. Sheet may contain up to 20 tasks.
 - Top Overdue sheet updates on every `ingestTaskMetrics()` call; clears all
@@ -149,10 +149,10 @@ call any function without that suffix. A test checks this list.
 - Velocity: 24h / 3d / 7d completion throughput. Sum positive deltas only
   (ignore drops from purge/delete). Use actual elapsed time between
   snapshots, not fixed interval.
-- Top Overdue section: displays the top 5 most severe overdue tasks from the
-  Top Overdue sheet (which stores up to 20), ordered by individual severity
-  (weight × √days), not by duration. Each task shows title, due date, list name,
-  overdue duration, and severity. Section is hidden when no overdue tasks are
+- Top Overdue section: displays the 5 most severe overdue tasks from the
+  Top Overdue sheet (which stores up to 20); a "more" button shows 10. Ordered by
+  individual severity (weight × √days), not by duration. Each task shows title,
+  due date, list name, overdue duration, and a "Severity" label with the score. Section is hidden when no overdue tasks are
   available.
 - Backlog ETA card uses status colors: green (<=14 days), yellow (<=30 days),
   red (>30 days).

@@ -7,7 +7,7 @@ const AUTO_SYNC_PROP_KEY = 'AUTO_SYNC_ENABLED';
 const PAGE_FETCH_LIMIT = 100; // Tasks API maximum per page
 const SHEET_HEADERS = ['timestamp', 'open', 'completed', 'overdue', 'overdue_severity', 'subtasks_open', 'subtasks_completed'];
 const TOP_OVERDUE_STORAGE_ITEMS = 20; // Rows retained in Top Overdue sheet
-const TOP_OVERDUE_DISPLAY_ITEMS = 5; // Tasks shown on dashboard
+const TOP_OVERDUE_DISPLAY_ITEMS = 10; // Tasks sent to the dashboard (it shows 5 until "more")
 const TOP_OVERDUE_HEADERS = ['taskId', 'taskListId', 'taskListName', 'title', 'dueDate', 'overdueDuration', 'severity', 'parent'];
 const OVERDUE_HOUR = 21;
 const DEFAULT_TIMEZONE = 'Europe/Bucharest';
@@ -899,7 +899,7 @@ function getDeletedTaskCount_() {
 
 /**
  * Returns the top overdue tasks for dashboard display.
- * Limited to TOP_OVERDUE_DISPLAY_ITEMS tasks (typically 5).
+ * Limited to TOP_OVERDUE_DISPLAY_ITEMS tasks.
  * Reads from the Top Overdue sheet, which may contain more tasks for human inspection.
  * @return {Array<Object>} Top overdue tasks to display or empty array if none exist
  */

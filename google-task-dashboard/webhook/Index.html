@@ -70,7 +70,7 @@
       <div class="card card-orange">
         <div class="label">Overdue Severity</div>
         <div class="value" id="kpiSeverity">-</div>
-        <div class="subtext">Backlog debt (√days)</div>
+        <div class="subtext">Backlog debt</div>
       </div>
 
       <div class="card card-purple hidden" id="backlogEstimateCard">
@@ -137,6 +137,8 @@
       <ol id="topOverdueList" class="overdue-tasks-list">
         <!-- Tasks rendered here -->
       </ol>
+      <button type="button" id="topOverdueMore" class="btn-more hidden" aria-expanded="false"
+              aria-controls="topOverdueList">more</button>
     </section>
 
     <!-- Collapsible Danger Zone for Housekeeping -->

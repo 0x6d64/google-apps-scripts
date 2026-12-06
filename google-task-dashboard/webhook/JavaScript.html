@@ -1512,14 +1512,18 @@
       if (banner) banner.classList.add('hidden');
     }
 
+    const TOP_OVERDUE_COLLAPSED = 5;
+    let topOverdueExpanded = false; // survives refreshes, so a sync does not collapse the list
+
     /**
-     * Renders the top 3 overdue tasks in the UI.
+     * Renders the top overdue tasks: the first 5, or all received after "more".
      * Hides the panel if no tasks exist.
      * @param {Array<Object>} topTasks - Array of top overdue task objects
      */
     function renderTopOverdueTasks(topTasks) {
       const panel = document.getElementById('topOverduePanel');
       const list = document.getElementById('topOverdueList');
+      const moreButton = document.getElementById('topOverdueMore');
 
       if (!panel || !list) return;
 
@@ -1531,7 +1535,19 @@
       panel.classList.remove('hidden');
       list.innerHTML = '';
 
-      for (let i = 0; i < topTasks.length; i++) {
+      const hasMore = topTasks.length > TOP_OVERDUE_COLLAPSED;
+      if (moreButton) {
+        moreButton.classList.toggle('hidden', !hasMore);
+        moreButton.textContent = topOverdueExpanded ? 'less' : 'more';
+        moreButton.setAttribute('aria-expanded', String(topOverdueExpanded));
+        moreButton.onclick = () => {
+          topOverdueExpanded = !topOverdueExpanded;
+          renderTopOverdueTasks(topTasks);
+        };
+      }
+      const shown = topOverdueExpanded ? topTasks.length : TOP_OVERDUE_COLLAPSED;
+
+      for (let i = 0; i < Math.min(topTasks.length, shown); i++) {
         const task = topTasks[i];
         const item = document.createElement('li');
         item.className = 'overdue-task-item';
@@ -1557,7 +1573,7 @@
             <div class="overdue-task-meta">${metaHtml}
             </div>
           </div>
-          <div class="overdue-task-severity" aria-label="Severity ${severity.toFixed(1)}">√${severity.toFixed(1)}</div>
+          <div class="overdue-task-severity">Severity ${severity.toFixed(1)}</div>
         `;
 
         list.appendChild(item);
