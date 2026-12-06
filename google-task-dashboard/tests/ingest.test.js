@@ -7,11 +7,13 @@ const { FIXED_NOW, createWorld } = require('./support/gas-fakes');
 const METRICS_HEADERS = ['timestamp', 'open', 'completed', 'overdue', 'overdue_severity',
   'subtasks_open', 'subtasks_completed'];
 const TOP_OVERDUE_HEADERS = ['taskId', 'taskListId', 'taskListName', 'title', 'dueDate',
-  'overdueDuration', 'severity', 'parent'];
+  'overdueDuration', 'severity', 'parent', 'webViewLink'];
 
 // Clock: 2026-06-15 12:00 UTC. A task due 2026-06-10 is overdue since 21:00 that day.
+const LINK = 'https://tasks.google.com/task/late';
 const TASKS = [
-  { id: 'late', title: '! late', status: 'needsAction', due: '2026-06-10T00:00:00.000Z' },
+  { id: 'late', title: '! late', status: 'needsAction', due: '2026-06-10T00:00:00.000Z',
+    webViewLink: LINK },
   { id: 'sub', title: 'sub', status: 'needsAction', parent: 'late' },
   { id: 'far', title: 'far', status: 'needsAction', due: '2027-06-01T00:00:00.000Z' },
   { id: 'gone', title: 'gone', status: 'completed', deleted: true },
@@ -28,7 +30,7 @@ function assertSnapshot(w) {
   const top = w.sheet('Top Overdue').rows;
   assert.deepEqual(top[0], TOP_OVERDUE_HEADERS);
   assert.deepEqual(top[1],
-    ['late', 'L', 'List', '! late', '2026-06-10T00:00:00.000Z', 4.63, 4.3, '']);
+    ['late', 'L', 'List', '! late', '2026-06-10T00:00:00.000Z', 4.63, 4.3, '', LINK]);
   assert.equal(top.length, 2);
 }
 
@@ -79,7 +81,7 @@ test('top overdue text columns are formatted as text before the values are writt
   assert.equal(w.run('ingestTaskMetrics()').success, true);
   const top = w.sheet('Top Overdue');
   const formatted = top.formats.filter((f) => f.format === '@').map((f) => f.col).sort();
-  assert.deepEqual(formatted, [1, 2, 3, 4, 5, 8]);
+  assert.deepEqual(formatted, [1, 2, 3, 4, 5, 8, 9]);
   // Metrics wrote earlier; the formats must come before the Top Overdue values.
   assert.ok(top.formats.every((f) => f.writesBefore === 0 || f.writesBefore === top.writes - 1));
 });
@@ -110,4 +112,15 @@ test('a changed SPREADSHEET_ID is opened, not served from the cache', () => {
   w.props.SPREADSHEET_ID = 'other';
   assert.throws(() => w.run('getOrCreateSheet_()'), /Could not open/);
   assert.ok(w.opened > first);
+});
+
+test('the display list carries the task link, and an older 8-column sheet gains the header', () => {
+  const w = createWorld({ tasks: TASKS });
+  w.run('ingestTaskMetrics()');
+  const top = w.sheet('Top Overdue');
+  top.rows[0] = top.rows[0].slice(0, 8); // sheet as created before the link column
+  w.run('ingestTaskMetrics()');
+  assert.deepEqual(top.rows[0], TOP_OVERDUE_HEADERS);
+  const [task] = w.run('getTopOverdueTasksForDisplay_()');
+  assert.equal(task.webViewLink, LINK);
 });

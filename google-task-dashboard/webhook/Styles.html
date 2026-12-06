@@ -691,6 +691,26 @@
     margin-bottom: 4px;
   }
 
+  .overdue-task-item {
+    position: relative;
+  }
+
+  /* The whole row is clickable: the title link covers it. */
+  .overdue-task-link {
+    display: block;
+    text-decoration: none;
+  }
+
+  .overdue-task-link::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  .overdue-task-item:hover .overdue-task-link {
+    text-decoration: underline;
+  }
+
   .overdue-task-meta {
     display: flex;
     gap: 12px;

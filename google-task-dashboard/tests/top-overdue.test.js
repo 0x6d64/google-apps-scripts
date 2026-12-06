@@ -35,3 +35,15 @@ test('top overdue rows show a "Severity" label, not a square-root symbol', () =>
 test('the "more" button exists and starts hidden', () => {
   assert.match(webhook('Index.html'), /id="topOverdueMore" class="btn-more hidden"/);
 });
+
+test('task links are only rendered for https google.com addresses', () => {
+  const { scriptBlock, extractFunction } = require('./support/html-source');
+  const vm = require('node:vm');
+  const code = extractFunction(scriptBlock('JavaScript.html'), 'safeTaskLink');
+  const safeTaskLink = vm.runInNewContext(code + '; safeTaskLink', { URL });
+  assert.equal(safeTaskLink('https://tasks.google.com/task/abc'), 'https://tasks.google.com/task/abc');
+  for (const bad of ['', undefined, 'javascript:alert(1)', 'http://tasks.google.com/x',
+    'https://evilgoogle.com/x', 'https://google.com.evil.com/x']) {
+    assert.equal(safeTaskLink(bad), '', String(bad));
+  }
+});

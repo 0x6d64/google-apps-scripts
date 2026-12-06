@@ -1565,11 +1565,16 @@
                 <span>${escapeHtml(text)}</span>
               </div>`).join('');
         const severity = Number(task.severity) || 0;
+        const href = safeTaskLink(task.webViewLink);
+        const titleHtml = href
+          ? `<a class="overdue-task-title overdue-task-link" href="${escapeHtml(href)}"
+               target="_blank" rel="noopener noreferrer">${escapeHtml(task.title)}</a>`
+          : `<div class="overdue-task-title">${escapeHtml(task.title)}</div>`;
 
         item.innerHTML = `
           <div class="overdue-task-index" aria-hidden="true">${i + 1}</div>
           <div class="overdue-task-content">
-            <div class="overdue-task-title">${escapeHtml(task.title)}</div>
+            ${titleHtml}
             <div class="overdue-task-meta">${metaHtml}
             </div>
           </div>
@@ -1577,6 +1582,22 @@
         `;
 
         list.appendChild(item);
+      }
+    }
+
+    /**
+     * Task links come from the sheet; only https links on google.com are opened.
+     * @param {string} link
+     * @return {string} the link, or '' if it is missing or not acceptable
+     */
+    function safeTaskLink(link) {
+      try {
+        const url = new URL(link);
+        const ok = url.protocol === 'https:' &&
+          (url.hostname === 'google.com' || url.hostname.endsWith('.google.com'));
+        return ok ? url.href : '';
+      } catch (e) {
+        return '';
       }
     }
 
