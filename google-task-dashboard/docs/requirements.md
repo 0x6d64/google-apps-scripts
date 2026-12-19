@@ -70,7 +70,8 @@ call any function without that suffix. A test checks this list.
   `'true'`); `setTriggerEnabled(bool)` toggles trigger + property
 - `ingestTaskMetrics()` — live pull from Tasks API, append row. Aborts (no
   snapshot row written) if any task list fails to load, so partial data never
-  lands in the sheet.
+  lands in the sheet. Task lists and tasks are read page by page. Failures are
+  thrown, so Apps Script records a background run as failed.
 - `getDashboardData()` — reads the Sheet, no Tasks API call, except the first call on
   an empty Sheet, which runs one ingest (under the lock, never deleting). Also returns
   `triggerActive`, `autoDeleteActive`, `deletedTaskCount` and `sheetUrl`
@@ -117,6 +118,8 @@ call any function without that suffix. A test checks this list.
   `deleted_subtask_units` (priority-weighted), `deleted_task_count`,
   `last_run_deleted_count`. Rows are found by key. A missing, duplicated or unreadable
   entry stops the ingest
+- So does a `Counters` tab that existed and is gone (property
+  `COUNTERS_SPREADSHEET_ID`). Restore the tab, or remove the property to restart at zero
 - Snapshots store `completed = present + deleted_completed_units` (same for
   `subtasks_completed`), so completion statistics survive deletion
 - Counters are written before the snapshot. If a run dies between deleting and

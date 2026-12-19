@@ -29,6 +29,8 @@ const DELETE_STOP_LIMIT_MS = 4.5 * 60 * 1000;
 const TOP_OVERDUE_TEXT_COLUMNS = [1, 2, 3, 4, 5, 8, 9];
 const COUNTERS_SHEET_NAME = 'Counters';
 const COUNTERS_HEADERS = ['key', 'value', 'updated_at'];
+// Id of the spreadsheet known to have a Counters tab, so a lost tab is noticed.
+const COUNTERS_PROP_KEY = 'COUNTERS_SPREADSHEET_ID';
 const COUNTER_KEYS = [
   'deleted_completed_units', // priority-weighted, added to `completed`
   'deleted_subtask_units', // priority-weighted, added to `subtasks_completed`
@@ -87,6 +89,7 @@ function withScriptLock_(timeoutMs, callback) {
   if (!lock.tryLock(timeoutMs)) {
     return {
       success: false,
+      busy: true,
       error: 'Another sync or maintenance operation is already running. Try again shortly.'
     };
   }
@@ -229,6 +232,37 @@ function getTimezone_() {
 }
 
 /**
+ * Reads every page of task lists.
+ * @return {Array<Object>|null} null if not all of them could be read
+ */
+function getAllTaskLists_() {
+  const taskLists = [];
+  let pageToken = null;
+
+  do {
+    let response;
+    try {
+      response = Tasks.Tasklists.list({ maxResults: PAGE_FETCH_LIMIT, pageToken: pageToken });
+    } catch (err) {
+      Logger.log('Failed to fetch task lists: ' + err);
+      return null;
+    }
+
+    if (!response) break;
+    if (Array.isArray(response.items)) taskLists.push(...response.items);
+
+    const nextToken = response.nextPageToken || null;
+    if (nextToken && nextToken === pageToken) {
+      Logger.log('Task lists returned the same page token twice.');
+      return null;
+    }
+    pageToken = nextToken;
+  } while (pageToken);
+
+  return taskLists;
+}
+
+/**
  * Iterates over all tasks across all lists with pagination support.
  * Calls callback(task, listId, listTitle) for each task.
  * Handles rate limits and malformed responses gracefully.
@@ -236,15 +270,8 @@ function getTimezone_() {
  * @return {boolean} - true if completed successfully, false if encountered errors
  */
 function forEachTaskInAllLists_(callback) {
-  let taskListsResult;
-  try {
-    taskListsResult = Tasks.Tasklists.list();
-  } catch (err) {
-    Logger.log('Failed to fetch task lists: ' + err);
-    return false;
-  }
-
-  const taskLists = (taskListsResult && taskListsResult.items) ? taskListsResult.items : [];
+  const taskLists = getAllTaskLists_();
+  if (!taskLists) return false;
   let hadErrors = false;
 
   for (let i = 0; i < taskLists.length; i++) {
@@ -470,21 +497,39 @@ function isOldCompletedTask_(task, cutoffDate) {
 }
 
 /**
- * Retrieves or creates the Counters sheet, initialized with zeros.
+ * Retrieves or creates the Counters sheet, initialized with zeros. A tab that
+ * existed before and is gone throws: new zeros would silently lower `completed`.
  * @return {GoogleAppsScript.Spreadsheet.Sheet}
  */
 function getOrCreateCountersSheet_() {
   const spreadsheet = getOrCreateSheet_().getParent();
   let sheet = spreadsheet.getSheetByName(COUNTERS_SHEET_NAME);
+  const props = PropertiesService.getScriptProperties();
 
   if (!sheet) {
+    if (countersSheetLost_(spreadsheet)) {
+      throw new Error('The Counters sheet is missing. Restore it (spreadsheet version ' +
+        'history), or remove the ' + COUNTERS_PROP_KEY + ' script property to restart at zero.');
+    }
     sheet = spreadsheet.insertSheet(COUNTERS_SHEET_NAME);
     sheet.appendRow(COUNTERS_HEADERS);
     COUNTER_KEYS.forEach(key => sheet.appendRow([key, 0, '']));
     sheet.setFrozenRows(1);
   }
 
+  if (props.getProperty(COUNTERS_PROP_KEY) !== spreadsheet.getId()) {
+    props.setProperty(COUNTERS_PROP_KEY, spreadsheet.getId());
+  }
+
   return sheet;
+}
+
+/**
+ * @return {boolean} Whether this spreadsheet had a Counters tab that is now gone.
+ */
+function countersSheetLost_(spreadsheet) {
+  return !spreadsheet.getSheetByName(COUNTERS_SHEET_NAME) &&
+    PropertiesService.getScriptProperties().getProperty(COUNTERS_PROP_KEY) === spreadsheet.getId();
 }
 
 /**
@@ -724,12 +769,15 @@ function ingestTaskMetricsInternal_(options) {
 
 /**
  * Public entry point for metrics ingestion (locking wrapper).
- * Used by the automated background sync.
- * @return {Object} - {success: true, result: snapshot} or {success: false, error: string}
+ * Used by the automated background sync. Failures are thrown so that Apps Script
+ * records the run as failed; a busy lock is not a failure.
+ * @return {Object} - {success: true, result: snapshot} or {success: false, busy: true, error}
  */
 function ingestTaskMetrics() {
-  return withScriptLock_(TIMEOUT_TRIGGER_MS,
+  const result = withScriptLock_(TIMEOUT_TRIGGER_MS,
     () => ingestTaskMetricsInternal_({ allowDelete: true }));
+  if (!result.success && !result.busy) throw new Error(result.error);
+  return result;
 }
 
 /**
@@ -893,7 +941,8 @@ function getDashboardData(isRetry) {
 function getDeletedTaskCount_() {
   try {
     const spreadsheet = getOrCreateSheet_().getParent();
-    return spreadsheet.getSheetByName(COUNTERS_SHEET_NAME)
+    // A lost tab goes to readCounters_, which throws.
+    return spreadsheet.getSheetByName(COUNTERS_SHEET_NAME) || countersSheetLost_(spreadsheet)
       ? readCounters_().deleted_task_count
       : 0;
   } catch (e) {

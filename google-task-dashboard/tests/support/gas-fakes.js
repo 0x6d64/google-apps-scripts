@@ -134,6 +134,7 @@ function createWorld(options = {}) {
     failList: false,
     onList: null,
     pageOverride: null,
+    listPages: null, // task list pages by page token
     onRemove: null,
     logs: [],
     timezone: options.timezone || 'UTC',
@@ -225,7 +226,11 @@ function createWorld(options = {}) {
       })
     },
     Tasks: {
-      Tasklists: { list: () => ({ items: [{ id: 'L', title: 'List' }] }) },
+      Tasklists: {
+        list: (params = {}) => (w.listPages
+          ? w.listPages[params.pageToken || '']
+          : { items: [{ id: 'L', title: 'List' }] })
+      },
       Tasks: {
         list: (listId, params) => {
           if (w.onList) w.onList();

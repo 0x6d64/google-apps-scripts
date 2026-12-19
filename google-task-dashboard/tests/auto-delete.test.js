@@ -97,7 +97,7 @@ test('partial scan: no delete, no snapshot', () => {
   const w = createWorld({ tasks: [done('old', 100)] });
   w.run('setAutoDeleteEnabled(true)');
   w.failList = true;
-  assert.equal(w.run('ingestTaskMetrics()').success, false);
+  assert.throws(() => w.run('ingestTaskMetrics()'));
   assert.deepEqual(w.removed, []);
   assert.equal(w.metricsRows().length, 1, 'header row only');
 });
@@ -106,7 +106,7 @@ test('invalid counter stops the ingest before deleting', () => {
   const w = createWorld({ tasks: [done('old', 100)] });
   w.run('setAutoDeleteEnabled(true)');
   w.run('getOrCreateCountersSheet_()').rows[1][1] = 'abc';
-  assert.equal(w.run('ingestTaskMetrics()').success, false);
+  assert.throws(() => w.run('ingestTaskMetrics()'));
   assert.deepEqual(w.removed, []);
 });
 
@@ -134,8 +134,7 @@ test('counter write failure: ingest fails after deleting, totals are logged', ()
   const w = createWorld({ tasks: [done('old', 100)] });
   w.run('setAutoDeleteEnabled(true)');
   w.run('getOrCreateCountersSheet_()').failWrites = true;
-  const result = w.run('ingestTaskMetrics()');
-  assert.equal(result.success, false);
+  assert.throws(() => w.run('ingestTaskMetrics()'), /write failed/);
   // Known window: the task is gone but neither counters nor snapshot are saved.
   assert.deepEqual(w.removed, ['old']);
   assert.equal(w.metricsRows().length, 1, 'header row only');
@@ -190,7 +189,7 @@ test('a repeated page token fails the scan instead of looping forever', () => {
   const w = createWorld();
   w.pageOverride = () => ({ items: [done('old', 100)], nextPageToken: 'same' });
   w.run('setAutoDeleteEnabled(true)');
-  assert.equal(w.run('ingestTaskMetrics()').success, false);
+  assert.throws(() => w.run('ingestTaskMetrics()'));
   assert.deepEqual(w.removed, []);
 });
 
@@ -247,7 +246,7 @@ test('a missing or duplicated counter key stops the ingest before deleting', () 
     const w = createWorld({ tasks: [done('old', 100)] });
     w.run('setAutoDeleteEnabled(true)');
     damage(w.run('getOrCreateCountersSheet_()').rows);
-    assert.equal(w.run('ingestTaskMetrics()').success, false);
+    assert.throws(() => w.run('ingestTaskMetrics()'));
     assert.deepEqual(w.removed, []);
   }
 });

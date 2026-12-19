@@ -68,7 +68,7 @@ test('stale top overdue rows are cleared on the next ingest', () => {
 test('a configured spreadsheet that fails to open is not replaced', () => {
   const w = createWorld();
   w.spreadsheet = null; // openById now throws, as in a temporary outage
-  assert.equal(w.run('ingestTaskMetrics()').success, false);
+  assert.throws(() => w.run('ingestTaskMetrics()'));
   assert.equal(w.created, 0);
   assert.equal(w.props.SPREADSHEET_ID, 'existing');
 });
