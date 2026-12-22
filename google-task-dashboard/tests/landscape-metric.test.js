@@ -9,7 +9,8 @@ const code = scriptBlock('Landscape.html');
 /** calculateMetricForRange with Date.now() pinned to `nowMs`. */
 const loadMetric = (nowMs) => new Function('Date', `
   ${extractConsts(code, ['MS_PER_DAY', 'LANDSCAPE_BASELINE_WINDOW_DAYS',
-    'LANDSCAPE_METRIC_NEUTRAL', 'LANDSCAPE_TREND_CENTER', 'LANDSCAPE_TREND_SCALE'])}
+    'LANDSCAPE_METRIC_NEUTRAL', 'LANDSCAPE_TREND_CENTER', 'LANDSCAPE_TREND_SCALE',
+    'LANDSCAPE_MIN_RECENT_DAYS'])}
   ${extractFunction(code, 'calculateMetricForRange')}
   return calculateMetricForRange;`)(createClock(nowMs).Date);
 const metric = loadMetric(FIXED_NOW);
@@ -35,6 +36,13 @@ function history(days, rate) {
 }
 
 const metricsFor = (days, rate) => RANGES.map((range) => metric(history(days, rate), range));
+
+test('completions minutes apart do not swing the weather', () => {
+  const at = (hours, completed) =>
+    [new Date(FIXED_NOW - hours * HOUR_MS).toISOString(), 0, completed];
+  const rows = [at(72, 10), at(48, 14), at(0.1, 14), at(0, 18)];
+  assert.equal(metric(rows, 1), NEUTRAL);
+});
 
 test('too little data is neutral', () => {
   assert.equal(metric([], 7), NEUTRAL);

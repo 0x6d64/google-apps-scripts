@@ -9,6 +9,7 @@
     let resizeTimer = null;
     let lastSnapshotTime = null;
     let lastSheetFetchTime = null;
+    let autoSyncEnabledTime = null; // when auto-sync was switched on in this page
     let autoFetchEnabled = true;
     let autoFetchIntervalMs = 30 * 60 * 1000; // Default 30 minutes
     let autoFetchTimer = null;
@@ -20,12 +21,18 @@
     const NOTIFICATION_ANIMATION_MS = 250;
     const NOTIFICATION_ERROR_DURATION_MS = 5000;
     const MS_PER_DAY = 1000 * 60 * 60 * 24;
+    // A snapshot this close before a range is the starting point of its totals.
+    const BASELINE_MAX_GAP_MS = 6 * 60 * 60 * 1000;
     const DOWNSAMPLE_TARGET_BUCKETS = 50;
     const ROLLING_AVG_WINDOW_MIN = 5;
     const ROLLING_AVG_WINDOW_MAX = 168;
     const ROLLING_AVG_TARGET_BUCKETS = 20;
     const ROLLING_AVG_OPACITY = 0.6;
     const ROLLING_AVG_LINE_DASH = [5, 5];
+    // Shorter histories give no rate: a few minutes would be blown up to a whole day.
+    const MIN_RATE_SPAN_MS = 12 * 60 * 60 * 1000;
+    // Background sync runs every 3 hours; this is more than one missed run.
+    const STALE_SNAPSHOT_MS = 7 * 60 * 60 * 1000;
     const VELOCITY_WINDOW_1D = 1;
     const VELOCITY_WINDOW_3D = 3;
     const VELOCITY_WINDOW_7D = 7;
@@ -455,7 +462,7 @@
     function updateCompletedKpi(rows) {
       const latest = rows[rows.length - 1];
       setElemText('kpiCompleted',
-        calculateCompletionsInWindow(getWindowRows(rows, activeRangeDays)));
+        calculateCompletionsInWindow(getRangeRows(rows, activeRangeDays)));
       setElemText('kpiCompletedTotal', (latest[2] || 0) + ' total incl. deleted');
     }
 
@@ -487,6 +494,30 @@
             'Last sheet fetch: ' + lastDate.toLocaleString() + ' ' + tzAbbr + ' (' + timeAgoStr + ')');
         }
       }
+
+      updateStaleWarning();
+    }
+
+    /**
+     * Warns if auto-sync is on but the data was already old when it was fetched.
+     */
+    function updateStaleWarning() {
+      const banner = document.getElementById('staleBanner');
+      const autoSync = document.getElementById('toggleAutoTrigger');
+      if (!banner) return;
+
+      // Just switched on: the trigger has not had time to run yet.
+      const justEnabled = autoSyncEnabledTime !== null &&
+        Date.now() - autoSyncEnabledTime < STALE_SNAPSHOT_MS;
+      const stale = Boolean(autoSync && autoSync.checked && !justEnabled && lastSnapshotTime &&
+        lastSheetFetchTime - lastSnapshotTime > STALE_SNAPSHOT_MS);
+      banner.classList.toggle('hidden', !stale);
+      if (stale) {
+        const age = formatTimeAgo(Math.floor((Date.now() - lastSnapshotTime) / 60000));
+        const text = 'Last snapshot: ' + age + '. Auto-sync is on, so it may be failing.';
+        // Rewriting the same text would make screen readers announce it again.
+        if (banner.textContent !== text) banner.textContent = text;
+      }
     }
 
     /**
@@ -511,16 +542,49 @@
     function getWindowRows(rows, rangeDays) {
       if (!rows) return [];
 
-      const now = Date.now();
-      const cutoff = rangeDays === 'all'
-        ? null
-        : new Date(now - (Number(rangeDays) || 30) * MS_PER_DAY);
+      const cutoff = getCutoffMs(rangeDays);
+      return rows.filter(r => cutoff === null || new Date(r[0]).getTime() >= cutoff);
+    }
 
-      return rows.filter(r => {
-        if (!cutoff) return true;
-        const t = new Date(r[0]).getTime();
-        return t >= cutoff.getTime();
-      });
+    /**
+     * @param {number|string} rangeDays - Days, or 'all'
+     * @return {number|null} Start of the range in ms; null for 'all'
+     */
+    function getCutoffMs(rangeDays) {
+      return rangeDays === 'all' ? null : Date.now() - (Number(rangeDays) || 30) * MS_PER_DAY;
+    }
+
+    /**
+     * The last snapshot before the range, if close enough to count from.
+     * @return {Array<any>|null}
+     */
+    function getBaselineRow(rows, rangeDays) {
+      const cutoff = getCutoffMs(rangeDays);
+      if (!rows || cutoff === null) return null;
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const t = new Date(rows[i][0]).getTime();
+        if (t < cutoff) return cutoff - t <= BASELINE_MAX_GAP_MS ? rows[i] : null;
+      }
+      return null;
+    }
+
+    /**
+     * Rows for totals and rates over a range: the window plus its starting point.
+     */
+    function getRangeRows(rows, rangeDays) {
+      const windowRows = getWindowRows(rows, rangeDays);
+      const baseline = getBaselineRow(rows, rangeDays);
+      return baseline ? [baseline].concat(windowRows) : windowRows;
+    }
+
+    /**
+     * @return {number|null} Days the rows span, or null if too few to give a rate
+     */
+    function getElapsedDays(rangeRows) {
+      if (rangeRows.length < 2) return null;
+      const span = new Date(rangeRows[rangeRows.length - 1][0]).getTime() -
+        new Date(rangeRows[0][0]).getTime();
+      return span >= MIN_RATE_SPAN_MS ? span / MS_PER_DAY : null;
     }
 
     /**
@@ -544,20 +608,12 @@
      * Addition rate = (open_end - open_start + completed_in_period) / days_elapsed
      * @param {Array<Array<any>>} rows - All snapshot rows
      * @param {number|string} rangeDays - Selected range (3, 7, 14, 30, or 'all')
-     * @return {number} - Tasks added per day
+     * @return {number|null} - Tasks added per day, null without enough data
      */
     function calculateAdditionRate(rows, rangeDays) {
-      if (!rows || rows.length < 2) return 0;
-
-      const windowRows = getWindowRows(rows, rangeDays);
-      if (windowRows.length < 2) return 0;
-
-      const tasksAdded = calculateTasksAdded(windowRows);
-      const oldestTime = new Date(windowRows[0][0]).getTime();
-      const newestTime = new Date(windowRows[windowRows.length - 1][0]).getTime();
-      const elapsedDays = Math.max(1, newestTime - oldestTime) / MS_PER_DAY;
-
-      return tasksAdded / elapsedDays;
+      const windowRows = getRangeRows(rows, rangeDays);
+      const elapsedDays = getElapsedDays(windowRows);
+      return elapsedDays === null ? null : calculateTasksAdded(windowRows) / elapsedDays;
     }
 
     /**
@@ -578,30 +634,13 @@
      * Calculates completion rate over the selected historical window.
      * @param {Array<Array<any>>} rows - All snapshot rows
      * @param {number|string} rangeDays - Selected range (3, 7, 14, 30, or 'all')
-     * @return {number} - Tasks completed per day
+     * @return {number|null} - Tasks completed per day, null without enough data
      */
     function calculateCompletionRate(rows, rangeDays) {
-      if (!rows || rows.length < 2) return 0;
-
-      const now = Date.now();
-      const cutoff = rangeDays === 'all'
-        ? null
-        : new Date(now - (Number(rangeDays) || 30) * MS_PER_DAY);
-
-      const windowRows = rows.filter(r => {
-        if (!cutoff) return true;
-        const t = new Date(r[0]).getTime();
-        return t >= cutoff.getTime();
-      });
-
-      if (windowRows.length < 2) return 0;
-
-      const completions = calculateCompletionsInWindow(windowRows);
-      const oldestTime = new Date(windowRows[0][0]).getTime();
-      const newestTime = new Date(windowRows[windowRows.length - 1][0]).getTime();
-      const elapsedDays = Math.max(1, newestTime - oldestTime) / MS_PER_DAY;
-
-      return completions / elapsedDays;
+      const windowRows = getRangeRows(rows, rangeDays);
+      const elapsedDays = getElapsedDays(windowRows);
+      return elapsedDays === null
+        ? null : calculateCompletionsInWindow(windowRows) / elapsedDays;
     }
 
     /**
@@ -652,7 +691,9 @@
       const currentOpen = typeof rows[rows.length - 1][1] === 'number' ? rows[rows.length - 1][1] : 0;
       const completionRate = calculateCompletionRate(rows, activeRangeDays);
       const additionRate = calculateAdditionRate(rows, activeRangeDays);
-      const estimate = calculateDaysToCompletion(currentOpen, completionRate, additionRate);
+      const noData = completionRate === null;
+      let estimate = calculateDaysToCompletion(currentOpen, completionRate, additionRate);
+      if (noData && currentOpen > 0) estimate = '-';
 
       // Show card unless backlog is zero
       if (estimate === '0') {
@@ -670,12 +711,14 @@
           const statusClass = getETAStatusClass(numDays);
           label.className = 'value ' + statusClass;
           // Use a smaller font for text-based values so they fit on one line
-          label.classList.toggle('value-compact', isNaN(Number(estimate)));
+          label.classList.toggle('value-compact', !noData && isNaN(Number(estimate)));
           estCard.className = 'card card-purple ' + statusClass;
         }
         
         if (note) {
-          if (estimate === 'Cannot estimate') {
+          if (noData) {
+            note.textContent = 'Not enough data yet (needs 12 h of snapshots)';
+          } else if (estimate === 'Cannot estimate') {
             note.textContent = 'Adding ~' + additionRate.toFixed(1) + '/day vs completing ~' + completionRate.toFixed(1) + '/day';
           } else {
             const rangeLabel = activeRangeDays === 'all' ? 'all time' : activeRangeDays + ' days';
@@ -684,8 +727,8 @@
         }
         
         // Display raw counts only when completion rate > addition rate and open > 0
-        if (counts && completionRate > additionRate && currentOpen > 0) {
-          const windowRows = getWindowRows(rows, activeRangeDays);
+        if (counts && !noData && completionRate > additionRate && currentOpen > 0) {
+          const windowRows = getRangeRows(rows, activeRangeDays);
           const tasksAdded = calculateTasksAdded(windowRows);
           const tasksCompleted = calculateCompletionsInWindow(windowRows);
           counts.textContent = tasksAdded + ' added / ' + tasksCompleted + ' completed this period';
@@ -703,23 +746,12 @@
      */
     function calculateVelocity(rows) {
       const calculate = (days) => {
-        const cutoff = Date.now() - days * MS_PER_DAY;
-        const recentRows = rows.filter(r =>
-          new Date(r[0]).getTime() >= cutoff
-        );
+        const recentRows = getRangeRows(rows, days);
 
-        if (recentRows.length < 2) return { value: '-', status: '' };
+        const elapsedDays = getElapsedDays(recentRows);
+        if (elapsedDays === null) return { value: '-', status: '' };
 
-        let totalCompletions = 0;
-        for (let i = 1; i < recentRows.length; i++) {
-          const delta = recentRows[i][2] - recentRows[i - 1][2];
-          if (delta > 0) totalCompletions += delta;
-        }
-
-        const oldestTime = new Date(recentRows[0][0]).getTime();
-        const newestTime = new Date(recentRows[recentRows.length - 1][0]).getTime();
-        const elapsedDays = Math.max(1, newestTime - oldestTime) / MS_PER_DAY;
-        const velocity = totalCompletions / elapsedDays;
+        const velocity = calculateCompletionsInWindow(recentRows) / elapsedDays;
         
         // Calculate implied ETA based on current open and velocity
         const currentOpen = typeof recentRows[recentRows.length - 1][1] === 'number' ? recentRows[recentRows.length - 1][1] : 0;
@@ -1086,17 +1118,10 @@
       chartContainer.innerHTML = '';
       mainChartInstance = new google.visualization.ComboChart(chartContainer);
 
+      // Severity tooltips get 1 decimal. Formatters need the table; a view ignores them.
+      const severityFormatter = new google.visualization.NumberFormat({ pattern: '0.0' });
+      severityFormatter.format(dataTable, 4);
       dataView.setColumns(visibleCols);
-
-      // Format severity column (index 4) to 1 decimal place
-      const severityFormatter = new google.visualization.NumberFormat('#.0');
-      if (visibleCols.includes(4)) {
-        // Find the position of column 4 in visibleCols
-        const severityIdx = visibleCols.indexOf(4);
-        if (severityIdx !== -1) {
-          severityFormatter.format(dataView, severityIdx);
-        }
-      }
 
       const tzLabel = getLocalTimezoneLabel();
       // On a phone the fixed margins and axis titles leave no room for the plot.
@@ -1156,22 +1181,14 @@
       dataTable.addColumn('number', 'Completed (in range)');
       dataTable.addColumn('number', 'Overdue Severity (√days)');
 
-      const now = Date.now();
-      const cutoff = activeRangeDays === 'all'
-        ? null
-        : new Date(now - (Number(activeRangeDays) || 30) * MS_PER_DAY);
-
       const validRows = [];
-      for (let i = 0; i < rawData.rows.length; i++) {
-        const row = rawData.rows[i];
+      for (const row of getWindowRows(rawData.rows, activeRangeDays)) {
         if (!row || !row[0]) continue;
 
         let dateObj = new Date(row[0]);
         if (isNaN(dateObj.getTime())) {
           dateObj = new Date(0);
         }
-
-        if (cutoff && dateObj < cutoff) continue;
 
         const totalOpen = typeof row[1] === 'number' ? Math.max(0, row[1]) : 0;
         const completed = typeof row[2] === 'number' ? Math.max(0, row[2]) : 0;
@@ -1182,9 +1199,10 @@
         validRows.push([dateObj, onTimeOpen, overdue, completed, severity]);
       }
 
-      // Completed counts from 0 at the start of the range. Only increases are
+      // Completed counts from the start of the range (the snapshot before it, if close). Only increases are
       // added (as for velocity), so the line never drops.
-      let previous = null;
+      const baseline = getBaselineRow(rawData.rows, activeRangeDays);
+      let previous = baseline ? baseline[2] : null;
       let inRange = 0;
       for (const row of validRows) {
         const total = row[3];
@@ -1449,6 +1467,8 @@
           );
           const triggerBox = document.getElementById('toggleAutoTrigger');
           if (triggerBox) triggerBox.checked = isActive;
+          autoSyncEnabledTime = isActive ? Date.now() : null;
+          updateStaleWarning();
         })
         .withFailureHandler((err) => {
           const triggerBox = document.getElementById('toggleAutoTrigger');

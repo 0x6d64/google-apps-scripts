@@ -12,6 +12,7 @@
     const LANDSCAPE_ALL_RANGE_WINDOW_DAYS = 30;
     const LANDSCAPE_RECENT_WINDOW_DAYS = 3; // per-snapshot metric numerator window
     const LANDSCAPE_METRIC_NEUTRAL = 0.5;
+    const LANDSCAPE_MIN_RECENT_DAYS = 0.5; // shorter spans would be blown up to a day
     const LANDSCAPE_TREND_CENTER = 0.85;
     const LANDSCAPE_TREND_SCALE = 0.3;
     const LANDSCAPE_TRANSITION_DURATION_S = 0.75;
@@ -694,8 +695,9 @@
       }
       if (vis.length > LANDSCAPE_CLOUD_CAP) {
         const picked = [];
+        // k stops short of the last index, which is added separately below.
         for (let k = 0; k < LANDSCAPE_CLOUD_CAP - 1; k++) {
-          picked.push(vis[Math.round(k * (vis.length - 1) / (LANDSCAPE_CLOUD_CAP - 2))]);
+          picked.push(vis[Math.round(k * (vis.length - 1) / (LANDSCAPE_CLOUD_CAP - 1))]);
         }
         picked.push(vis[vis.length - 1]);
         vis = picked;
@@ -957,7 +959,8 @@
       const baseline = sumPositiveDeltas(baselineWindowDays);
       const recent = sumPositiveDeltas(rangeDays);
 
-      if (baseline.total <= 0 || baseline.elapsedDays <= 0 || recent.elapsedDays <= 0) {
+      if (baseline.total <= 0 || baseline.elapsedDays <= 0 ||
+          recent.elapsedDays < LANDSCAPE_MIN_RECENT_DAYS) {
         return LANDSCAPE_METRIC_NEUTRAL;
       }
 

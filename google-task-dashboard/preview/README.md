@@ -36,6 +36,6 @@ row per 3 hours (601 rows). Completed still grows by the scenario rate per day.
 
 - Prune and downsample return fixed example figures and change nothing, so the result dialogs
   can be tried.
-- `getBuildInfo` and `getSpreadsheetUrl` are not mocked.
+- `getBuildInfo` is not mocked.
 - The build adds the viewport meta tag that `Code.js` adds in production, so a phone-sized window
   lays out like a phone.

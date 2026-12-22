@@ -161,7 +161,12 @@ function getOrCreateSheet_() {
 
   let sheet = spreadsheet.getSheetByName('Metrics');
   if (!sheet) {
+    // Only take a tab that is empty or already holds metrics: writing into another tab
+    // (e.g. Top Overdue, which is overwritten on every ingest) would destroy data.
     sheet = spreadsheet.getActiveSheet();
+    if (sheet.getLastRow() > 0 && sheet.getRange(1, 1).getValue() !== SHEET_HEADERS[0]) {
+      throw new Error('The Metrics sheet is missing. Restore or rename it back to "Metrics".');
+    }
   }
 
   if (sheet.getLastRow() === 0) {
@@ -191,15 +196,6 @@ function getOrCreateTopOverdueSheet_() {
   }
 
   return topOverdueSheet;
-}
-
-/**
- * Returns the spreadsheet URL for direct viewing in Google Drive.
- * @return {string}
- */
-function getSpreadsheetUrl_() {
-  const sheet = getOrCreateSheet_();
-  return sheet.getParent().getUrl();
 }
 
 /**
@@ -285,6 +281,7 @@ function forEachTaskInAllLists_(callback) {
         response = Tasks.Tasks.list(listId, {
           showCompleted: true,
           showHidden: true,
+          showAssigned: true, // from Docs and Chat; left out by default
           maxResults: PAGE_FETCH_LIMIT,
           pageToken: pageToken
         });
@@ -606,7 +603,8 @@ function scanTasks_(acc, cutoffDate) {
       const key = listId + '/' + task.parent;
       childCounts[key] = (childCounts[key] || 0) + 1;
     }
-    if (cutoffDate && isOldCompletedTask_(task, cutoffDate)) {
+    // Never delete an assigned task: that also deletes the original in Docs or Chat.
+    if (cutoffDate && !task.assignmentInfo && isOldCompletedTask_(task, cutoffDate)) {
       candidates.push({ task: task, listId: listId, listTitle: listTitle });
       return;
     }
@@ -830,13 +828,6 @@ function updateTopOverdueSheet_(topOverdueTasks) {
   // Sheets created before the link column existed only have 8 headers.
   sheet.getRange(1, 1, 1, columnCount).setValues([TOP_OVERDUE_HEADERS]);
 
-  // Clear previous rows instead of deleting them: deleteRows permanently shrinks
-  // the sheet grid, eventually leaving no non-frozen rows to delete (Sheets
-  // rejects that with "not possible to delete all non-frozen rows").
-  if (lastRow > 1) {
-    sheet.getRange(2, 1, lastRow - 1, columnCount).clearContent();
-  }
-
   // Batch build rows instead of loop append
   const rows = topOverdueTasks.map(task => [
     task.taskId,
@@ -850,19 +841,24 @@ function updateTopOverdueSheet_(topOverdueTasks) {
     task.webViewLink || ''
   ]);
 
-  if (rows.length > 0) {
-    // Grow the grid if a previous shrink left too few rows available
-    const requiredRows = rows.length + 1;
-    if (sheet.getMaxRows() < requiredRows) {
-      sheet.insertRowsAfter(sheet.getMaxRows(), requiredRows - sheet.getMaxRows());
-    }
-    // Text columns are stored as plain text. Otherwise a title starting with "=" becomes a
-    // formula and one like "3/4" becomes a date.
-    TOP_OVERDUE_TEXT_COLUMNS.forEach(column => {
-      sheet.getRange(2, column, rows.length, 1).setNumberFormat('@');
-    });
-    sheet.getRange(2, 1, rows.length, columnCount).setValues(rows);
+  // One write that also blanks the rows left over from last time: a page load in between
+  // must not find the list empty. Rows are not deleted, because deleteRows permanently
+  // shrinks the grid until Sheets refuses to delete the last non-frozen rows.
+  const rowCount = Math.max(rows.length, lastRow - 1);
+  if (rowCount === 0) return;
+  while (rows.length < rowCount) rows.push(new Array(columnCount).fill(''));
+
+  // Grow the grid if a previous shrink left too few rows available
+  const requiredRows = rowCount + 1;
+  if (sheet.getMaxRows() < requiredRows) {
+    sheet.insertRowsAfter(sheet.getMaxRows(), requiredRows - sheet.getMaxRows());
   }
+  // Text columns are stored as plain text. Otherwise a title starting with "=" becomes a
+  // formula and one like "3/4" becomes a date.
+  TOP_OVERDUE_TEXT_COLUMNS.forEach(column => {
+    sheet.getRange(2, column, rowCount, 1).setNumberFormat('@');
+  });
+  sheet.getRange(2, 1, rowCount, columnCount).setValues(rows);
 }
 
 /**
@@ -902,13 +898,10 @@ function getDashboardData(isRetry) {
     const row = rawValues[i];
     if (!row || !row[0]) continue;
 
-    let isoTimestamp;
-    if (row[0] instanceof Date && !isNaN(row[0].getTime())) {
-      isoTimestamp = row[0].toISOString();
-    } else {
-      const parsed = new Date(row[0]);
-      isoTimestamp = !isNaN(parsed.getTime()) ? parsed.toISOString() : new Date().toISOString();
-    }
+    // A row that cannot be dated is left out; dating it "now" would fake a snapshot.
+    const date = new Date(row[0]);
+    if (isNaN(date.getTime())) continue;
+    const isoTimestamp = date.toISOString();
 
     const open = isNaN(Number(row[1])) ? 0 : Math.max(0, Number(row[1]));
     const completed = isNaN(Number(row[2])) ? 0 : Math.max(0, Number(row[2]));
@@ -981,7 +974,7 @@ function getTopOverdueTasksForDisplay_() {
         // Older rows may hold a real date; the page needs a plain value.
         dueDate: row[4] instanceof Date
           ? Utilities.formatDate(row[4], getTimezone_(), 'yyyy-MM-dd')
-          : String(row[4] || ''),
+          : String(row[4] || '').substring(0, 10), // the API sends a full timestamp
         overdueDuration: isNaN(Number(row[5])) ? 0 : Number(row[5]),
         severity: isNaN(Number(row[6])) ? 0 : Number(row[6]),
         parent: String(row[7] || ''),
@@ -1068,8 +1061,7 @@ function compressSheetData_(mode) {
     }
 
     const now = Date.now();
-    const oneYearMs = 365 * 24 * 60 * 60 * 1000;
-    const cutoffTimestamp = now - oneYearMs;
+    const cutoffTimestamp = now - HISTORICAL_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
     const rangeValues = sheet.getRange(2, 1, totalDataRowsBefore, 1).getValues();
 
     const rowsToDelete = [];

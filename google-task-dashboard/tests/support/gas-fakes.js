@@ -238,8 +238,10 @@ function createWorld(options = {}) {
           if (w.pageOverride) return w.pageOverride(params);
           const start = Number(params.pageToken || 0);
           const end = start + params.maxResults;
-          const page = { items: w.tasks.slice(start, end) };
-          if (end < w.tasks.length) page.nextPageToken = String(end);
+          // Like the real API, assigned tasks are only listed on request.
+          const listed = w.tasks.filter((t) => params.showAssigned || !t.assignmentInfo);
+          const page = { items: listed.slice(start, end) };
+          if (end < listed.length) page.nextPageToken = String(end);
           return page;
         },
         get: (listId, id) => {

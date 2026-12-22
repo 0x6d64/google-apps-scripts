@@ -123,8 +123,7 @@ notifications updated to describe the policy.
 
 **Changes:**
 
-* Added constants (`HISTORICAL_MAX_AGE_DAYS` is defined but unused; the code uses a literal 365
-  days): `RECENT_MAX_AGE_DAYS = 3`,
+* Added constants: `RECENT_MAX_AGE_DAYS = 3`,
   `RECENT_INTERVAL_MINUTES = 30`, `NEAR_TERM_MAX_AGE_DAYS = 7`,
   `NEAR_TERM_INTERVAL_MINUTES = 60`, `HISTORICAL_MAX_AGE_DAYS = 365`,
   `HISTORICAL_INTERVAL_HOURS = 3`
@@ -475,6 +474,23 @@ and the owner check, which is deferred until access is widened, was done test-fi
 tests/, package.json, .github/workflows/tests.yml
 
 **Effort:** L ✓
+
+### 20. Review follow-ups
+
+✅ **DONE**
+
+**Implementation:** Fixes and improvements from a code review.
+
+**Changes:**
+- Assigned tasks are counted, never deleted
+- Range totals start at the snapshot before the range; velocity and ETA need 12 hours of data
+- Banner when the last snapshot is old although auto-sync is on
+- Top Overdue is replaced in one write; a missing `Metrics` tab stops the run
+- Smaller fixes (due date, severity tooltip, clouds, unreadable timestamps) and cleanup
+
+**Files:** Code.js, JavaScript.html, Index.html, Styles.html, Landscape.html, tests/
+
+**Effort:** M ✓
 
 ## Feature requests
 

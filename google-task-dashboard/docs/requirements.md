@@ -10,7 +10,8 @@ Personal use, single user, all task lists aggregated (no per-list breakdown).
 
 ## Components
 
-- **Apps Script**: reads task lists, aggregates metrics, appends snapshot row
+- **Apps Script**: reads task lists (including tasks assigned from Docs and Chat), aggregates
+  metrics, appends snapshot row
   to Sheet. Serves dashboard via `doGet()`. Time-driven trigger every 3h.
 - **Google Sheet**: storage, no logic. `Metrics` rows are appended (maintenance
   may delete old ones); `Top Overdue` and `Counters` are overwritten in place.
@@ -87,8 +88,8 @@ call any function without that suffix. A test checks this list.
 - `getDashboardData()` reads the top 10 overdue tasks from the Top Overdue
   sheet (display limit) for dashboard rendering. If no overdue tasks exist,
   the section is hidden. Sheet may contain up to 20 tasks.
-- Top Overdue sheet updates on every `ingestTaskMetrics()` call; clears all
-  prior data rows and writes the fresh top 20.
+- Top Overdue sheet updates on every `ingestTaskMetrics()` call: one write stores the fresh
+  top 20 and blanks any rows left over, so a page load never sees an empty list.
 - `pruneDataOlderThan1Year()` — collapse >365-day rows to 1/calendar-day
   (script timezone, first row of the day in sheet order is kept, unlike the
   downsample, which keeps the latest); abort if >80% of rows would be deleted;
@@ -104,6 +105,8 @@ call any function without that suffix. A test checks this list.
   than 8 weeks ago, at most 50 per run: tasks without remaining subtasks and
   subtasks first (oldest first), then eligible parents. The first-load ingest
   never deletes
+- Tasks assigned from Docs or Chat are counted but never deleted, because deleting one also
+  deletes the original there
 - A parent is only deleted when every subtask it still has is deleted in the
   same run, subtasks first
 - Nothing is deleted if any task list fails to load or any page is unreadable
@@ -149,6 +152,11 @@ call any function without that suffix. A test checks this list.
   (1 decimal, backend value unaffected), Backlog ETA
 - The Completed card shows completions within the selected range, with the
   stored total (including deleted tasks) in small text
+- Totals and rates of a range count from the last snapshot before it, if that is at most
+  6 hours older than the range start
+- The background weather has its own calculation: no earlier snapshot, and neutral if the
+  range's snapshots span less than 12 hours
+- Velocity and ETA need snapshots spanning at least 12 hours, otherwise "-" is shown
 - Velocity: 24h / 3d / 7d completion throughput. Sum positive deltas only
   (ignore drops from purge/delete). Use actual elapsed time between
   snapshots, not fixed interval.
@@ -167,6 +175,8 @@ call any function without that suffix. A test checks this list.
   range change. The value is labelled as days left.
 - `tasks_added = max(0, open_end - open_start + completed_in_window)`;
   `addition_rate = tasks_added / elapsed_days`.
+- A warning banner shows when auto-sync is on and the last snapshot was more than 7 hours
+  old when fetched
 - Snapshot age and sheet-fetch age shown separately, both self-updating
   every 10s without backend calls. Resolution: minutes <1h, decimal hours
   1–24h (e.g. "1.2 hr ago"), whole days ≥24h.
@@ -177,7 +187,7 @@ call any function without that suffix. A test checks this list.
   order) + Severity as independent line on secondary axis
 - Series toggle checkboxes control visibility of all 4 series independently; a
   fifth toggle switches the trend line
-- Completed is drawn relative to the selected range: it starts at 0 and adds
+- Completed is drawn relative to the selected range: it counts from the start of the range and adds
   positive changes only. For "All" it therefore ends below the card's total
 - Range filter: 1D / 3D / 7D / 14D / 30D / All, client-side (no backend call), default 30D
 - Below 500px wide the chart uses a bottom legend, short date ticks, no axis titles and
@@ -252,6 +262,8 @@ call any function without that suffix. A test checks this list.
   is not a formula and `3/4` is not a date.
 - A configured `SPREADSHEET_ID` that cannot be opened stops the run with an error; a
   new spreadsheet is only created when the property is missing.
+- A missing `Metrics` tab stops the run unless the first tab is empty or has the metrics header,
+  so snapshots are never written into `Top Overdue` or `Counters`.
 
 ## Local preview
 
@@ -266,7 +278,8 @@ Run `npm test` in `google-task-dashboard/` (Node 22 or newer, no dependencies to
   against in-memory fakes of the Apps Script services with a fixed clock
   ([`../tests/support/gas-fakes.js`](../tests/support/gas-fakes.js)).
 - Frontend tests check that the inline scripts parse and test `calculateMetricForRange` from
-  [`../webhook/Landscape.html`](../webhook/Landscape.html).
+  [`../webhook/Landscape.html`](../webhook/Landscape.html), range totals and rates, the old-snapshot
+  banner and the timeline clouds.
 - CI runs the same command on push and pull request
   ([`../../.github/workflows/tests.yml`](../../.github/workflows/tests.yml)).
 
