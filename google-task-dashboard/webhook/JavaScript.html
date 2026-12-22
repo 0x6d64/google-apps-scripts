@@ -28,6 +28,8 @@
     const ROLLING_AVG_TARGET_BUCKETS = 20;
     const ROLLING_AVG_OPACITY = 0.6;
     const ROLLING_AVG_LINE_DASH = [5, 5];
+    // Shorter histories give no rate: a few minutes would be blown up to a whole day.
+    const MIN_RATE_SPAN_MS = 12 * 60 * 60 * 1000;
     const VELOCITY_WINDOW_1D = 1;
     const VELOCITY_WINDOW_3D = 3;
     const VELOCITY_WINDOW_7D = 7;
@@ -549,6 +551,16 @@
     }
 
     /**
+     * @return {number|null} Days the rows span, or null if too few to give a rate
+     */
+    function getElapsedDays(rangeRows) {
+      if (rangeRows.length < 2) return null;
+      const span = new Date(rangeRows[rangeRows.length - 1][0]).getTime() -
+        new Date(rangeRows[0][0]).getTime();
+      return span >= MIN_RATE_SPAN_MS ? span / MS_PER_DAY : null;
+    }
+
+    /**
      * Calculates total tasks added in a window using addition formula.
      * @param {Array<Array<any>>} windowRows - Rows filtered to the window
      * @return {number} - Tasks added in the period
@@ -569,20 +581,12 @@
      * Addition rate = (open_end - open_start + completed_in_period) / days_elapsed
      * @param {Array<Array<any>>} rows - All snapshot rows
      * @param {number|string} rangeDays - Selected range (3, 7, 14, 30, or 'all')
-     * @return {number} - Tasks added per day
+     * @return {number|null} - Tasks added per day, null without enough data
      */
     function calculateAdditionRate(rows, rangeDays) {
-      if (!rows || rows.length < 2) return 0;
-
       const windowRows = getRangeRows(rows, rangeDays);
-      if (windowRows.length < 2) return 0;
-
-      const tasksAdded = calculateTasksAdded(windowRows);
-      const oldestTime = new Date(windowRows[0][0]).getTime();
-      const newestTime = new Date(windowRows[windowRows.length - 1][0]).getTime();
-      const elapsedDays = Math.max(1, newestTime - oldestTime) / MS_PER_DAY;
-
-      return tasksAdded / elapsedDays;
+      const elapsedDays = getElapsedDays(windowRows);
+      return elapsedDays === null ? null : calculateTasksAdded(windowRows) / elapsedDays;
     }
 
     /**
@@ -603,20 +607,13 @@
      * Calculates completion rate over the selected historical window.
      * @param {Array<Array<any>>} rows - All snapshot rows
      * @param {number|string} rangeDays - Selected range (3, 7, 14, 30, or 'all')
-     * @return {number} - Tasks completed per day
+     * @return {number|null} - Tasks completed per day, null without enough data
      */
     function calculateCompletionRate(rows, rangeDays) {
-      if (!rows || rows.length < 2) return 0;
-
       const windowRows = getRangeRows(rows, rangeDays);
-      if (windowRows.length < 2) return 0;
-
-      const completions = calculateCompletionsInWindow(windowRows);
-      const oldestTime = new Date(windowRows[0][0]).getTime();
-      const newestTime = new Date(windowRows[windowRows.length - 1][0]).getTime();
-      const elapsedDays = Math.max(1, newestTime - oldestTime) / MS_PER_DAY;
-
-      return completions / elapsedDays;
+      const elapsedDays = getElapsedDays(windowRows);
+      return elapsedDays === null
+        ? null : calculateCompletionsInWindow(windowRows) / elapsedDays;
     }
 
     /**
@@ -667,7 +664,9 @@
       const currentOpen = typeof rows[rows.length - 1][1] === 'number' ? rows[rows.length - 1][1] : 0;
       const completionRate = calculateCompletionRate(rows, activeRangeDays);
       const additionRate = calculateAdditionRate(rows, activeRangeDays);
-      const estimate = calculateDaysToCompletion(currentOpen, completionRate, additionRate);
+      const noData = completionRate === null;
+      let estimate = calculateDaysToCompletion(currentOpen, completionRate, additionRate);
+      if (noData && currentOpen > 0) estimate = '-';
 
       // Show card unless backlog is zero
       if (estimate === '0') {
@@ -685,12 +684,14 @@
           const statusClass = getETAStatusClass(numDays);
           label.className = 'value ' + statusClass;
           // Use a smaller font for text-based values so they fit on one line
-          label.classList.toggle('value-compact', isNaN(Number(estimate)));
+          label.classList.toggle('value-compact', !noData && isNaN(Number(estimate)));
           estCard.className = 'card card-purple ' + statusClass;
         }
         
         if (note) {
-          if (estimate === 'Cannot estimate') {
+          if (noData) {
+            note.textContent = 'Not enough data yet (needs 12 h of snapshots)';
+          } else if (estimate === 'Cannot estimate') {
             note.textContent = 'Adding ~' + additionRate.toFixed(1) + '/day vs completing ~' + completionRate.toFixed(1) + '/day';
           } else {
             const rangeLabel = activeRangeDays === 'all' ? 'all time' : activeRangeDays + ' days';
@@ -699,7 +700,7 @@
         }
         
         // Display raw counts only when completion rate > addition rate and open > 0
-        if (counts && completionRate > additionRate && currentOpen > 0) {
+        if (counts && !noData && completionRate > additionRate && currentOpen > 0) {
           const windowRows = getRangeRows(rows, activeRangeDays);
           const tasksAdded = calculateTasksAdded(windowRows);
           const tasksCompleted = calculateCompletionsInWindow(windowRows);
@@ -720,14 +721,10 @@
       const calculate = (days) => {
         const recentRows = getRangeRows(rows, days);
 
-        if (recentRows.length < 2) return { value: '-', status: '' };
+        const elapsedDays = getElapsedDays(recentRows);
+        if (elapsedDays === null) return { value: '-', status: '' };
 
-        const totalCompletions = calculateCompletionsInWindow(recentRows);
-
-        const oldestTime = new Date(recentRows[0][0]).getTime();
-        const newestTime = new Date(recentRows[recentRows.length - 1][0]).getTime();
-        const elapsedDays = Math.max(1, newestTime - oldestTime) / MS_PER_DAY;
-        const velocity = totalCompletions / elapsedDays;
+        const velocity = calculateCompletionsInWindow(recentRows) / elapsedDays;
         
         // Calculate implied ETA based on current open and velocity
         const currentOpen = typeof recentRows[recentRows.length - 1][1] === 'number' ? recentRows[recentRows.length - 1][1] : 0;

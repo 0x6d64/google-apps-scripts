@@ -33,3 +33,46 @@ test('the whole history has no extra starting row', () => {
   const rows = [row(100, 10), row(1, 12)];
   assert.equal(app.getRangeRows(rows, 'all').length, 2);
 });
+
+/** Runs the backlog card and velocity code against stand-in elements. */
+function render(rows) {
+  const elements = {};
+  const element = () => {
+    const classes = new Set();
+    return {
+      textContent: '', innerHTML: '', className: '',
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+        contains: (c) => classes.has(c)
+      }
+    };
+  };
+  const document = { getElementById: (id) => (elements[id] ||= element()) };
+  const functions = [...NAMES, 'getElapsedDays', 'calculateTasksAdded', 'calculateAdditionRate',
+    'calculateCompletionRate', 'calculateDaysToCompletion', 'getETAStatusClass',
+    'updateBacklogEstimate', 'calculateVelocity'];
+  new Function('Date', 'document', 'rows', `
+    const activeRangeDays = 7;
+    ${extractConsts(code, ['MS_PER_DAY', 'BASELINE_MAX_GAP_MS', 'MIN_RATE_SPAN_MS',
+      'VELOCITY_WINDOW_1D', 'VELOCITY_WINDOW_3D', 'VELOCITY_WINDOW_7D',
+      'ETA_THRESHOLD_GOOD', 'ETA_THRESHOLD_CAUTION'])}
+    ${functions.map((n) => extractFunction(code, n)).join('\n')}
+    updateBacklogEstimate(rows);
+    calculateVelocity(rows);`)(createClock(FIXED_NOW).Date, document, rows);
+  return elements;
+}
+
+test('snapshots only minutes apart give no velocity and no ETA', () => {
+  const ui = render([row(0.1, 10, 5), row(0, 13, 5)]);
+  assert.match(ui.kpiVelocitySubtext.innerHTML, /24h: -<.*3d: -<.*7d: -</);
+  assert.equal(ui.backlogEstimateValue.textContent, '-');
+  assert.match(ui.backlogEstimateNote.textContent, /Not enough data/);
+});
+
+test('a day of snapshots gives velocity and ETA', () => {
+  const ui = render([row(24, 10, 12), row(12, 16, 8), row(0, 22, 4)]);
+  assert.match(ui.kpiVelocitySubtext.innerHTML, /24h: 12\.0</);
+  assert.notEqual(ui.backlogEstimateValue.textContent, '-');
+});

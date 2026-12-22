@@ -151,6 +151,7 @@ call any function without that suffix. A test checks this list.
   stored total (including deleted tasks) in small text
 - Totals and rates of a range count from the last snapshot before it, if that is at most
   6 hours older than the range start
+- Velocity and ETA need snapshots spanning at least 12 hours, otherwise "-" is shown
 - Velocity: 24h / 3d / 7d completion throughput. Sum positive deltas only
   (ignore drops from purge/delete). Use actual elapsed time between
   snapshots, not fixed interval.
