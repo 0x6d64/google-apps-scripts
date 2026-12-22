@@ -281,6 +281,7 @@ function forEachTaskInAllLists_(callback) {
         response = Tasks.Tasks.list(listId, {
           showCompleted: true,
           showHidden: true,
+          showAssigned: true, // from Docs and Chat; left out by default
           maxResults: PAGE_FETCH_LIMIT,
           pageToken: pageToken
         });
@@ -602,7 +603,8 @@ function scanTasks_(acc, cutoffDate) {
       const key = listId + '/' + task.parent;
       childCounts[key] = (childCounts[key] || 0) + 1;
     }
-    if (cutoffDate && isOldCompletedTask_(task, cutoffDate)) {
+    // Never delete an assigned task: that also deletes the original in Docs or Chat.
+    if (cutoffDate && !task.assignmentInfo && isOldCompletedTask_(task, cutoffDate)) {
       candidates.push({ task: task, listId: listId, listTitle: listTitle });
       return;
     }

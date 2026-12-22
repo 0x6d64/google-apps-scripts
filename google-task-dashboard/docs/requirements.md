@@ -10,7 +10,8 @@ Personal use, single user, all task lists aggregated (no per-list breakdown).
 
 ## Components
 
-- **Apps Script**: reads task lists, aggregates metrics, appends snapshot row
+- **Apps Script**: reads task lists (including tasks assigned from Docs and Chat), aggregates
+  metrics, appends snapshot row
   to Sheet. Serves dashboard via `doGet()`. Time-driven trigger every 3h.
 - **Google Sheet**: storage, no logic. `Metrics` rows are appended (maintenance
   may delete old ones); `Top Overdue` and `Counters` are overwritten in place.
@@ -104,6 +105,8 @@ call any function without that suffix. A test checks this list.
   than 8 weeks ago, at most 50 per run: tasks without remaining subtasks and
   subtasks first (oldest first), then eligible parents. The first-load ingest
   never deletes
+- Tasks assigned from Docs or Chat are counted but never deleted, because deleting one also
+  deletes the original there
 - A parent is only deleted when every subtask it still has is deleted in the
   same run, subtasks first
 - Nothing is deleted if any task list fails to load or any page is unreadable
