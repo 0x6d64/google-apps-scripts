@@ -123,8 +123,7 @@ notifications updated to describe the policy.
 
 **Changes:**
 
-* Added constants (`HISTORICAL_MAX_AGE_DAYS` is defined but unused; the code uses a literal 365
-  days): `RECENT_MAX_AGE_DAYS = 3`,
+* Added constants: `RECENT_MAX_AGE_DAYS = 3`,
   `RECENT_INTERVAL_MINUTES = 30`, `NEAR_TERM_MAX_AGE_DAYS = 7`,
   `NEAR_TERM_INTERVAL_MINUTES = 60`, `HISTORICAL_MAX_AGE_DAYS = 365`,
   `HISTORICAL_INTERVAL_HOURS = 3`

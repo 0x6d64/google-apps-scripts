@@ -511,16 +511,16 @@
     function getWindowRows(rows, rangeDays) {
       if (!rows) return [];
 
-      const now = Date.now();
-      const cutoff = rangeDays === 'all'
-        ? null
-        : new Date(now - (Number(rangeDays) || 30) * MS_PER_DAY);
+      const cutoff = getCutoffMs(rangeDays);
+      return rows.filter(r => cutoff === null || new Date(r[0]).getTime() >= cutoff);
+    }
 
-      return rows.filter(r => {
-        if (!cutoff) return true;
-        const t = new Date(r[0]).getTime();
-        return t >= cutoff.getTime();
-      });
+    /**
+     * @param {number|string} rangeDays - Days, or 'all'
+     * @return {number|null} Start of the range in ms; null for 'all'
+     */
+    function getCutoffMs(rangeDays) {
+      return rangeDays === 'all' ? null : Date.now() - (Number(rangeDays) || 30) * MS_PER_DAY;
     }
 
     /**
@@ -583,17 +583,7 @@
     function calculateCompletionRate(rows, rangeDays) {
       if (!rows || rows.length < 2) return 0;
 
-      const now = Date.now();
-      const cutoff = rangeDays === 'all'
-        ? null
-        : new Date(now - (Number(rangeDays) || 30) * MS_PER_DAY);
-
-      const windowRows = rows.filter(r => {
-        if (!cutoff) return true;
-        const t = new Date(r[0]).getTime();
-        return t >= cutoff.getTime();
-      });
-
+      const windowRows = getWindowRows(rows, rangeDays);
       if (windowRows.length < 2) return 0;
 
       const completions = calculateCompletionsInWindow(windowRows);
@@ -703,18 +693,11 @@
      */
     function calculateVelocity(rows) {
       const calculate = (days) => {
-        const cutoff = Date.now() - days * MS_PER_DAY;
-        const recentRows = rows.filter(r =>
-          new Date(r[0]).getTime() >= cutoff
-        );
+        const recentRows = getWindowRows(rows, days);
 
         if (recentRows.length < 2) return { value: '-', status: '' };
 
-        let totalCompletions = 0;
-        for (let i = 1; i < recentRows.length; i++) {
-          const delta = recentRows[i][2] - recentRows[i - 1][2];
-          if (delta > 0) totalCompletions += delta;
-        }
+        const totalCompletions = calculateCompletionsInWindow(recentRows);
 
         const oldestTime = new Date(recentRows[0][0]).getTime();
         const newestTime = new Date(recentRows[recentRows.length - 1][0]).getTime();
@@ -1149,22 +1132,14 @@
       dataTable.addColumn('number', 'Completed (in range)');
       dataTable.addColumn('number', 'Overdue Severity (√days)');
 
-      const now = Date.now();
-      const cutoff = activeRangeDays === 'all'
-        ? null
-        : new Date(now - (Number(activeRangeDays) || 30) * MS_PER_DAY);
-
       const validRows = [];
-      for (let i = 0; i < rawData.rows.length; i++) {
-        const row = rawData.rows[i];
+      for (const row of getWindowRows(rawData.rows, activeRangeDays)) {
         if (!row || !row[0]) continue;
 
         let dateObj = new Date(row[0]);
         if (isNaN(dateObj.getTime())) {
           dateObj = new Date(0);
         }
-
-        if (cutoff && dateObj < cutoff) continue;
 
         const totalOpen = typeof row[1] === 'number' ? Math.max(0, row[1]) : 0;
         const completed = typeof row[2] === 'number' ? Math.max(0, row[2]) : 0;

@@ -199,15 +199,6 @@ function getOrCreateTopOverdueSheet_() {
 }
 
 /**
- * Returns the spreadsheet URL for direct viewing in Google Drive.
- * @return {string}
- */
-function getSpreadsheetUrl_() {
-  const sheet = getOrCreateSheet_();
-  return sheet.getParent().getUrl();
-}
-
-/**
  * Extracts task weight from title prefix.
  * Prefix rules: no prefix = 1, "!" = 2, "!!" = 3, "!!!" = 4, "!!!!" = 5.
  * Longer prefixes are capped at 5. Prefix must be at the beginning of the title only.
@@ -1070,8 +1061,7 @@ function compressSheetData_(mode) {
     }
 
     const now = Date.now();
-    const oneYearMs = 365 * 24 * 60 * 60 * 1000;
-    const cutoffTimestamp = now - oneYearMs;
+    const cutoffTimestamp = now - HISTORICAL_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
     const rangeValues = sheet.getRange(2, 1, totalDataRowsBefore, 1).getValues();
 
     const rowsToDelete = [];
