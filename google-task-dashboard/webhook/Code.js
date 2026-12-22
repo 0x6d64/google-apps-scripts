@@ -826,13 +826,6 @@ function updateTopOverdueSheet_(topOverdueTasks) {
   // Sheets created before the link column existed only have 8 headers.
   sheet.getRange(1, 1, 1, columnCount).setValues([TOP_OVERDUE_HEADERS]);
 
-  // Clear previous rows instead of deleting them: deleteRows permanently shrinks
-  // the sheet grid, eventually leaving no non-frozen rows to delete (Sheets
-  // rejects that with "not possible to delete all non-frozen rows").
-  if (lastRow > 1) {
-    sheet.getRange(2, 1, lastRow - 1, columnCount).clearContent();
-  }
-
   // Batch build rows instead of loop append
   const rows = topOverdueTasks.map(task => [
     task.taskId,
@@ -846,19 +839,24 @@ function updateTopOverdueSheet_(topOverdueTasks) {
     task.webViewLink || ''
   ]);
 
-  if (rows.length > 0) {
-    // Grow the grid if a previous shrink left too few rows available
-    const requiredRows = rows.length + 1;
-    if (sheet.getMaxRows() < requiredRows) {
-      sheet.insertRowsAfter(sheet.getMaxRows(), requiredRows - sheet.getMaxRows());
-    }
-    // Text columns are stored as plain text. Otherwise a title starting with "=" becomes a
-    // formula and one like "3/4" becomes a date.
-    TOP_OVERDUE_TEXT_COLUMNS.forEach(column => {
-      sheet.getRange(2, column, rows.length, 1).setNumberFormat('@');
-    });
-    sheet.getRange(2, 1, rows.length, columnCount).setValues(rows);
+  // One write that also blanks the rows left over from last time: a page load in between
+  // must not find the list empty. Rows are not deleted, because deleteRows permanently
+  // shrinks the grid until Sheets refuses to delete the last non-frozen rows.
+  const rowCount = Math.max(rows.length, lastRow - 1);
+  if (rowCount === 0) return;
+  while (rows.length < rowCount) rows.push(new Array(columnCount).fill(''));
+
+  // Grow the grid if a previous shrink left too few rows available
+  const requiredRows = rowCount + 1;
+  if (sheet.getMaxRows() < requiredRows) {
+    sheet.insertRowsAfter(sheet.getMaxRows(), requiredRows - sheet.getMaxRows());
   }
+  // Text columns are stored as plain text. Otherwise a title starting with "=" becomes a
+  // formula and one like "3/4" becomes a date.
+  TOP_OVERDUE_TEXT_COLUMNS.forEach(column => {
+    sheet.getRange(2, column, rowCount, 1).setNumberFormat('@');
+  });
+  sheet.getRange(2, 1, rowCount, columnCount).setValues(rows);
 }
 
 /**

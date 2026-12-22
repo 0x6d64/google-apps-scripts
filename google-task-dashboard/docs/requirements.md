@@ -87,8 +87,8 @@ call any function without that suffix. A test checks this list.
 - `getDashboardData()` reads the top 10 overdue tasks from the Top Overdue
   sheet (display limit) for dashboard rendering. If no overdue tasks exist,
   the section is hidden. Sheet may contain up to 20 tasks.
-- Top Overdue sheet updates on every `ingestTaskMetrics()` call; clears all
-  prior data rows and writes the fresh top 20.
+- Top Overdue sheet updates on every `ingestTaskMetrics()` call: one write stores the fresh
+  top 20 and blanks any rows left over, so a page load never sees an empty list.
 - `pruneDataOlderThan1Year()` — collapse >365-day rows to 1/calendar-day
   (script timezone, first row of the day in sheet order is kept, unlike the
   downsample, which keeps the latest); abort if >80% of rows would be deleted;
