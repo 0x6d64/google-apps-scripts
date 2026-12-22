@@ -1086,17 +1086,10 @@
       chartContainer.innerHTML = '';
       mainChartInstance = new google.visualization.ComboChart(chartContainer);
 
+      // Severity tooltips get 1 decimal. Formatters need the table; a view ignores them.
+      const severityFormatter = new google.visualization.NumberFormat({ pattern: '#.0' });
+      severityFormatter.format(dataTable, 4);
       dataView.setColumns(visibleCols);
-
-      // Format severity column (index 4) to 1 decimal place
-      const severityFormatter = new google.visualization.NumberFormat('#.0');
-      if (visibleCols.includes(4)) {
-        // Find the position of column 4 in visibleCols
-        const severityIdx = visibleCols.indexOf(4);
-        if (severityIdx !== -1) {
-          severityFormatter.format(dataView, severityIdx);
-        }
-      }
 
       const tzLabel = getLocalTimezoneLabel();
       // On a phone the fixed margins and axis titles leave no room for the plot.

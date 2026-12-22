@@ -1,7 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createWorld, ago } = require('./support/gas-fakes');
+const { HOUR_MS, createWorld, ago } = require('./support/gas-fakes');
+const { scriptBlock, extractFunction, extractConsts } = require('./support/html-source');
 
 test('the page gets the due date without the time part', () => {
   const w = createWorld({
@@ -37,4 +38,25 @@ test('a row with an unreadable timestamp is left out, not dated now', () => {
   const rows = w.run('getDashboardData()').rows;
   assert.equal(rows.length, 1);
   assert.equal(rows[0][1], 1);
+});
+
+test('the latest timeline cloud is drawn once when clouds are downsampled', () => {
+  const code = scriptBlock('Landscape.html');
+  const clouds = new Function('snapshotTimes', 'metricSeries', `
+    ${extractConsts(code, ['LANDSCAPE_CLOUD_CAP'])}
+    const state = { activeRangeHours: 720 };
+    const W = 1000, H = 800;
+    const pseudoRandom = () => 0; // keeps every picked cloud
+    ${extractFunction(code, 'getCloudPosition')}
+    ${extractFunction(code, 'visibleClouds')}
+    return visibleClouds();`);
+  const times = Array.from({ length: 100 }, (_, i) => Date.now() - (99 - i) * HOUR_MS);
+  const seeds = clouds(times, times.map(() => 0.5)).map((c) => c.seed);
+  assert.equal(seeds.length, 25);
+  assert.equal(new Set(seeds).size, 25);
+});
+
+test('the severity tooltip format is applied to the table, not to a view', () => {
+  const code = scriptBlock('JavaScript.html');
+  assert.match(code, /severityFormatter\.format\(dataTable, 4\)/);
 });
