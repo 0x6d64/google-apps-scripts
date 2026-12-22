@@ -58,5 +58,6 @@ test('the latest timeline cloud is drawn once when clouds are downsampled', () =
 
 test('the severity tooltip format is applied to the table, not to a view', () => {
   const code = scriptBlock('JavaScript.html');
+  assert.match(code, /pattern: '0\.0'/); // '#.0' would show 0.5 as ".5"
   assert.match(code, /severityFormatter\.format\(dataTable, 4\)/);
 });

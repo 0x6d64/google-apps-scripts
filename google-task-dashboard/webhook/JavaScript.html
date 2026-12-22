@@ -1087,7 +1087,7 @@
       mainChartInstance = new google.visualization.ComboChart(chartContainer);
 
       // Severity tooltips get 1 decimal. Formatters need the table; a view ignores them.
-      const severityFormatter = new google.visualization.NumberFormat({ pattern: '#.0' });
+      const severityFormatter = new google.visualization.NumberFormat({ pattern: '0.0' });
       severityFormatter.format(dataTable, 4);
       dataView.setColumns(visibleCols);
 
