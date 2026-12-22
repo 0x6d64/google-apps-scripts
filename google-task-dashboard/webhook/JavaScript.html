@@ -20,6 +20,8 @@
     const NOTIFICATION_ANIMATION_MS = 250;
     const NOTIFICATION_ERROR_DURATION_MS = 5000;
     const MS_PER_DAY = 1000 * 60 * 60 * 24;
+    // A snapshot this close before a range is the starting point of its totals.
+    const BASELINE_MAX_GAP_MS = 6 * 60 * 60 * 1000;
     const DOWNSAMPLE_TARGET_BUCKETS = 50;
     const ROLLING_AVG_WINDOW_MIN = 5;
     const ROLLING_AVG_WINDOW_MAX = 168;
@@ -455,7 +457,7 @@
     function updateCompletedKpi(rows) {
       const latest = rows[rows.length - 1];
       setElemText('kpiCompleted',
-        calculateCompletionsInWindow(getWindowRows(rows, activeRangeDays)));
+        calculateCompletionsInWindow(getRangeRows(rows, activeRangeDays)));
       setElemText('kpiCompletedTotal', (latest[2] || 0) + ' total incl. deleted');
     }
 
@@ -524,6 +526,29 @@
     }
 
     /**
+     * The last snapshot before the range, if close enough to count from.
+     * @return {Array<any>|null}
+     */
+    function getBaselineRow(rows, rangeDays) {
+      const cutoff = getCutoffMs(rangeDays);
+      if (!rows || cutoff === null) return null;
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const t = new Date(rows[i][0]).getTime();
+        if (t < cutoff) return cutoff - t <= BASELINE_MAX_GAP_MS ? rows[i] : null;
+      }
+      return null;
+    }
+
+    /**
+     * Rows for totals and rates over a range: the window plus its starting point.
+     */
+    function getRangeRows(rows, rangeDays) {
+      const windowRows = getWindowRows(rows, rangeDays);
+      const baseline = getBaselineRow(rows, rangeDays);
+      return baseline ? [baseline].concat(windowRows) : windowRows;
+    }
+
+    /**
      * Calculates total tasks added in a window using addition formula.
      * @param {Array<Array<any>>} windowRows - Rows filtered to the window
      * @return {number} - Tasks added in the period
@@ -549,7 +574,7 @@
     function calculateAdditionRate(rows, rangeDays) {
       if (!rows || rows.length < 2) return 0;
 
-      const windowRows = getWindowRows(rows, rangeDays);
+      const windowRows = getRangeRows(rows, rangeDays);
       if (windowRows.length < 2) return 0;
 
       const tasksAdded = calculateTasksAdded(windowRows);
@@ -583,7 +608,7 @@
     function calculateCompletionRate(rows, rangeDays) {
       if (!rows || rows.length < 2) return 0;
 
-      const windowRows = getWindowRows(rows, rangeDays);
+      const windowRows = getRangeRows(rows, rangeDays);
       if (windowRows.length < 2) return 0;
 
       const completions = calculateCompletionsInWindow(windowRows);
@@ -675,7 +700,7 @@
         
         // Display raw counts only when completion rate > addition rate and open > 0
         if (counts && completionRate > additionRate && currentOpen > 0) {
-          const windowRows = getWindowRows(rows, activeRangeDays);
+          const windowRows = getRangeRows(rows, activeRangeDays);
           const tasksAdded = calculateTasksAdded(windowRows);
           const tasksCompleted = calculateCompletionsInWindow(windowRows);
           counts.textContent = tasksAdded + ' added / ' + tasksCompleted + ' completed this period';
@@ -693,7 +718,7 @@
      */
     function calculateVelocity(rows) {
       const calculate = (days) => {
-        const recentRows = getWindowRows(rows, days);
+        const recentRows = getRangeRows(rows, days);
 
         if (recentRows.length < 2) return { value: '-', status: '' };
 
@@ -1152,7 +1177,8 @@
 
       // Completed counts from 0 at the start of the range. Only increases are
       // added (as for velocity), so the line never drops.
-      let previous = null;
+      const baseline = getBaselineRow(rawData.rows, activeRangeDays);
+      let previous = baseline ? baseline[2] : null;
       let inRange = 0;
       for (const row of validRows) {
         const total = row[3];

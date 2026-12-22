@@ -149,6 +149,8 @@ call any function without that suffix. A test checks this list.
   (1 decimal, backend value unaffected), Backlog ETA
 - The Completed card shows completions within the selected range, with the
   stored total (including deleted tasks) in small text
+- Totals and rates of a range count from the last snapshot before it, if that is at most
+  6 hours older than the range start
 - Velocity: 24h / 3d / 7d completion throughput. Sum positive deltas only
   (ignore drops from purge/delete). Use actual elapsed time between
   snapshots, not fixed interval.
