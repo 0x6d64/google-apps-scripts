@@ -981,7 +981,7 @@ function getTopOverdueTasksForDisplay_() {
         // Older rows may hold a real date; the page needs a plain value.
         dueDate: row[4] instanceof Date
           ? Utilities.formatDate(row[4], getTimezone_(), 'yyyy-MM-dd')
-          : String(row[4] || ''),
+          : String(row[4] || '').substring(0, 10), // the API sends a full timestamp
         overdueDuration: isNaN(Number(row[5])) ? 0 : Number(row[5]),
         severity: isNaN(Number(row[6])) ? 0 : Number(row[6]),
         parent: String(row[7] || ''),
