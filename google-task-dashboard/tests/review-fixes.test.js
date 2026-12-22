@@ -11,3 +11,21 @@ test('the page gets the due date without the time part', () => {
   const data = w.run('getDashboardData()');
   assert.equal(data.topOverdueTasksTopX[0].dueDate, '2026-06-10');
 });
+
+test('a missing Metrics tab stops the run instead of writing into another tab', () => {
+  const w = createWorld();
+  w.run('ingestTaskMetrics()');
+  w.spreadsheet.sheets = w.spreadsheet.sheets.filter((s) => s.name !== 'Metrics');
+  const before = JSON.stringify(w.spreadsheet.sheets.map((s) => s.rows));
+  const next = createWorld();
+  next.spreadsheet.sheets = w.spreadsheet.sheets;
+  assert.throws(() => next.run('ingestTaskMetrics()'), /Metrics sheet is missing/);
+  assert.equal(JSON.stringify(next.spreadsheet.sheets.map((s) => s.rows)), before);
+});
+
+test('a renamed Metrics tab is still found by its header when it is first', () => {
+  const w = createWorld({ metricsRows: [['timestamp', 'open'], [ago(1), 1, 0, 0, 0, 0, 0]] });
+  w.spreadsheet.sheets[0].setName('Data');
+  w.run('ingestTaskMetrics()');
+  assert.equal(w.sheet('Data').rows.length, 3);
+});
