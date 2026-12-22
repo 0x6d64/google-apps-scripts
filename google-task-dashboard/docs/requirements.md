@@ -170,6 +170,8 @@ call any function without that suffix. A test checks this list.
   range change. The value is labelled as days left.
 - `tasks_added = max(0, open_end - open_start + completed_in_window)`;
   `addition_rate = tasks_added / elapsed_days`.
+- A warning banner shows when auto-sync is on and the last snapshot was more than 7 hours
+  old when fetched
 - Snapshot age and sheet-fetch age shown separately, both self-updating
   every 10s without backend calls. Resolution: minutes <1h, decimal hours
   1–24h (e.g. "1.2 hr ago"), whole days ≥24h.

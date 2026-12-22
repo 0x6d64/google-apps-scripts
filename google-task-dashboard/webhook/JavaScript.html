@@ -30,6 +30,8 @@
     const ROLLING_AVG_LINE_DASH = [5, 5];
     // Shorter histories give no rate: a few minutes would be blown up to a whole day.
     const MIN_RATE_SPAN_MS = 12 * 60 * 60 * 1000;
+    // Background sync runs every 3 hours; this is more than one missed run.
+    const STALE_SNAPSHOT_MS = 7 * 60 * 60 * 1000;
     const VELOCITY_WINDOW_1D = 1;
     const VELOCITY_WINDOW_3D = 3;
     const VELOCITY_WINDOW_7D = 7;
@@ -490,6 +492,26 @@
           setElemText('lastSheetFetchAge',
             'Last sheet fetch: ' + lastDate.toLocaleString() + ' ' + tzAbbr + ' (' + timeAgoStr + ')');
         }
+      }
+
+      updateStaleWarning();
+    }
+
+    /**
+     * Warns if auto-sync is on but the data was already old when it was fetched.
+     */
+    function updateStaleWarning() {
+      const banner = document.getElementById('staleBanner');
+      const autoSync = document.getElementById('toggleAutoTrigger');
+      if (!banner) return;
+
+      const stale = Boolean(autoSync && autoSync.checked && lastSnapshotTime &&
+        lastSheetFetchTime - lastSnapshotTime > STALE_SNAPSHOT_MS);
+      banner.classList.toggle('hidden', !stale);
+      if (stale) {
+        const age = formatTimeAgo(Math.floor((Date.now() - lastSnapshotTime) / 60000));
+        banner.textContent = 'Last snapshot: ' + age +
+          '. Auto-sync is on, so it may be failing.';
       }
     }
 
@@ -1440,6 +1462,7 @@
           );
           const triggerBox = document.getElementById('toggleAutoTrigger');
           if (triggerBox) triggerBox.checked = isActive;
+          updateStaleWarning();
         })
         .withFailureHandler((err) => {
           const triggerBox = document.getElementById('toggleAutoTrigger');
