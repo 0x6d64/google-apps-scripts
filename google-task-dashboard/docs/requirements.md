@@ -154,6 +154,8 @@ call any function without that suffix. A test checks this list.
   stored total (including deleted tasks) in small text
 - Totals and rates of a range count from the last snapshot before it, if that is at most
   6 hours older than the range start
+- The background weather has its own calculation: no earlier snapshot, and neutral if the
+  range's snapshots span less than 12 hours
 - Velocity and ETA need snapshots spanning at least 12 hours, otherwise "-" is shown
 - Velocity: 24h / 3d / 7d completion throughput. Sum positive deltas only
   (ignore drops from purge/delete). Use actual elapsed time between
@@ -185,7 +187,7 @@ call any function without that suffix. A test checks this list.
   order) + Severity as independent line on secondary axis
 - Series toggle checkboxes control visibility of all 4 series independently; a
   fifth toggle switches the trend line
-- Completed is drawn relative to the selected range: it starts at 0 and adds
+- Completed is drawn relative to the selected range: it counts from the start of the range and adds
   positive changes only. For "All" it therefore ends below the card's total
 - Range filter: 1D / 3D / 7D / 14D / 30D / All, client-side (no backend call), default 30D
 - Below 500px wide the chart uses a bottom legend, short date ticks, no axis titles and
@@ -276,7 +278,8 @@ Run `npm test` in `google-task-dashboard/` (Node 22 or newer, no dependencies to
   against in-memory fakes of the Apps Script services with a fixed clock
   ([`../tests/support/gas-fakes.js`](../tests/support/gas-fakes.js)).
 - Frontend tests check that the inline scripts parse and test `calculateMetricForRange` from
-  [`../webhook/Landscape.html`](../webhook/Landscape.html).
+  [`../webhook/Landscape.html`](../webhook/Landscape.html), range totals and rates, the old-snapshot
+  banner and the timeline clouds.
 - CI runs the same command on push and pull request
   ([`../../.github/workflows/tests.yml`](../../.github/workflows/tests.yml)).
 

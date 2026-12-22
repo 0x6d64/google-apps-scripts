@@ -9,6 +9,7 @@
     let resizeTimer = null;
     let lastSnapshotTime = null;
     let lastSheetFetchTime = null;
+    let autoSyncEnabledTime = null; // when auto-sync was switched on in this page
     let autoFetchEnabled = true;
     let autoFetchIntervalMs = 30 * 60 * 1000; // Default 30 minutes
     let autoFetchTimer = null;
@@ -505,13 +506,17 @@
       const autoSync = document.getElementById('toggleAutoTrigger');
       if (!banner) return;
 
-      const stale = Boolean(autoSync && autoSync.checked && lastSnapshotTime &&
+      // Just switched on: the trigger has not had time to run yet.
+      const justEnabled = autoSyncEnabledTime !== null &&
+        Date.now() - autoSyncEnabledTime < STALE_SNAPSHOT_MS;
+      const stale = Boolean(autoSync && autoSync.checked && !justEnabled && lastSnapshotTime &&
         lastSheetFetchTime - lastSnapshotTime > STALE_SNAPSHOT_MS);
       banner.classList.toggle('hidden', !stale);
       if (stale) {
         const age = formatTimeAgo(Math.floor((Date.now() - lastSnapshotTime) / 60000));
-        banner.textContent = 'Last snapshot: ' + age +
-          '. Auto-sync is on, so it may be failing.';
+        const text = 'Last snapshot: ' + age + '. Auto-sync is on, so it may be failing.';
+        // Rewriting the same text would make screen readers announce it again.
+        if (banner.textContent !== text) banner.textContent = text;
       }
     }
 
@@ -1194,7 +1199,7 @@
         validRows.push([dateObj, onTimeOpen, overdue, completed, severity]);
       }
 
-      // Completed counts from 0 at the start of the range. Only increases are
+      // Completed counts from the start of the range (the snapshot before it, if close). Only increases are
       // added (as for velocity), so the line never drops.
       const baseline = getBaselineRow(rawData.rows, activeRangeDays);
       let previous = baseline ? baseline[2] : null;
@@ -1462,6 +1467,7 @@
           );
           const triggerBox = document.getElementById('toggleAutoTrigger');
           if (triggerBox) triggerBox.checked = isActive;
+          autoSyncEnabledTime = isActive ? Date.now() : null;
           updateStaleWarning();
         })
         .withFailureHandler((err) => {

@@ -8,7 +8,8 @@ const { scriptBlock, extractFunction, extractConsts } = require('./support/html-
 const code = scriptBlock('JavaScript.html');
 
 /** @return {string|null} banner text, or null when hidden */
-function banner(snapshotAgeHours, { autoSync = true, fetchAgeHours = 0 } = {}) {
+function banner(snapshotAgeHours, options = {}) {
+  const { autoSync = true, fetchAgeHours = 0, enabledHoursAgo = null } = options;
   const classes = new Set(['hidden']);
   const elements = {
     toggleAutoTrigger: { checked: autoSync },
@@ -17,13 +18,15 @@ function banner(snapshotAgeHours, { autoSync = true, fetchAgeHours = 0 } = {}) {
       classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) }
     }
   };
-  new Function('Date', 'document', 'lastSnapshotTime', 'lastSheetFetchTime', `
+  new Function('Date', 'document', 'lastSnapshotTime', 'lastSheetFetchTime',
+    'autoSyncEnabledTime', `
     ${extractConsts(code, ['STALE_SNAPSHOT_MS'])}
     ${extractFunction(code, 'formatTimeAgo')}
     ${extractFunction(code, 'updateStaleWarning')}
     updateStaleWarning();`)(
     createClock(FIXED_NOW).Date, { getElementById: (id) => elements[id] },
-    FIXED_NOW - snapshotAgeHours * HOUR_MS, FIXED_NOW - fetchAgeHours * HOUR_MS);
+    FIXED_NOW - snapshotAgeHours * HOUR_MS, FIXED_NOW - fetchAgeHours * HOUR_MS,
+    enabledHoursAgo === null ? null : FIXED_NOW - enabledHoursAgo * HOUR_MS);
   return classes.has('hidden') ? null : elements.staleBanner.textContent;
 }
 
@@ -38,4 +41,9 @@ test('no warning when auto-sync is off', () => {
 
 test('an old page with data that was fresh when fetched does not warn', () => {
   assert.equal(banner(10, { fetchAgeHours: 9 }), null);
+});
+
+test('no warning right after auto-sync was switched on', () => {
+  assert.equal(banner(48, { enabledHoursAgo: 1 }), null);
+  assert.notEqual(banner(48, { enabledHoursAgo: 8 }), null);
 });

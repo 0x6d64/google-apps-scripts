@@ -162,7 +162,7 @@ function getOrCreateSheet_() {
   let sheet = spreadsheet.getSheetByName('Metrics');
   if (!sheet) {
     // Only take a tab that is empty or already holds metrics: writing into another tab
-    // (e.g. Top Overdue, which is cleared on every ingest) would destroy data.
+    // (e.g. Top Overdue, which is overwritten on every ingest) would destroy data.
     sheet = spreadsheet.getActiveSheet();
     if (sheet.getLastRow() > 0 && sheet.getRange(1, 1).getValue() !== SHEET_HEADERS[0]) {
       throw new Error('The Metrics sheet is missing. Restore or rename it back to "Metrics".');

@@ -76,3 +76,38 @@ test('a day of snapshots gives velocity and ETA', () => {
   assert.match(ui.kpiVelocitySubtext.innerHTML, /24h: 12\.0</);
   assert.notEqual(ui.backlogEstimateValue.textContent, '-');
 });
+
+// The earlier snapshot is just outside the 1D range: card, velocity and chart must use it.
+const AROUND_ONE_DAY = [row(25, 10, 5), row(13, 16, 5), row(0, 22, 5)];
+
+test('the card and the 24h velocity count from the snapshot before the range', () => {
+  const elements = {};
+  const document = { getElementById: (id) => (elements[id] ||= { textContent: '', innerHTML: '' }) };
+  new Function('Date', 'document', 'rows', `
+    const activeRangeDays = 1;
+    ${extractConsts(code, ['MS_PER_DAY', 'BASELINE_MAX_GAP_MS', 'MIN_RATE_SPAN_MS',
+      'VELOCITY_WINDOW_1D', 'VELOCITY_WINDOW_3D', 'VELOCITY_WINDOW_7D',
+      'ETA_THRESHOLD_GOOD', 'ETA_THRESHOLD_CAUTION'])}
+    ${[...NAMES, 'getElapsedDays', 'getETAStatusClass', 'setElemText', 'updateCompletedKpi',
+      'calculateVelocity'].map((n) => extractFunction(code, n)).join('\n')}
+    updateCompletedKpi(rows);
+    calculateVelocity(rows);`)(createClock(FIXED_NOW).Date, document, AROUND_ONE_DAY);
+  assert.equal(elements.kpiCompleted.textContent, 12);
+  assert.match(elements.kpiVelocitySubtext.innerHTML, /24h: 11\.5</); // 12 in 25 hours
+});
+
+test('the chart completed line ends at the card value', () => {
+  let chartRows;
+  const google = { visualization: { DataTable: class {
+    addColumn() {}
+
+    addRows(rows) { chartRows = rows; }
+  } } };
+  new Function('Date', 'google', 'rawData', `
+    const activeRangeDays = 1;
+    ${extractConsts(code, ['MS_PER_DAY', 'BASELINE_MAX_GAP_MS', 'DOWNSAMPLE_TARGET_BUCKETS'])}
+    ${[...NAMES, 'downsampleData', 'buildDecomposedDataTable']
+      .map((n) => extractFunction(code, n)).join('\n')}
+    buildDecomposedDataTable();`)(createClock(FIXED_NOW).Date, google, { rows: AROUND_ONE_DAY });
+  assert.equal(chartRows.at(-1)[3], 12);
+});
