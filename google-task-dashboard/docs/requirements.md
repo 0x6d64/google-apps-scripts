@@ -252,6 +252,8 @@ call any function without that suffix. A test checks this list.
   is not a formula and `3/4` is not a date.
 - A configured `SPREADSHEET_ID` that cannot be opened stops the run with an error; a
   new spreadsheet is only created when the property is missing.
+- A missing `Metrics` tab stops the run unless the first tab is empty or has the metrics header,
+  so snapshots are never written into `Top Overdue` or `Counters`.
 
 ## Local preview
 
