@@ -907,13 +907,10 @@ function getDashboardData(isRetry) {
     const row = rawValues[i];
     if (!row || !row[0]) continue;
 
-    let isoTimestamp;
-    if (row[0] instanceof Date && !isNaN(row[0].getTime())) {
-      isoTimestamp = row[0].toISOString();
-    } else {
-      const parsed = new Date(row[0]);
-      isoTimestamp = !isNaN(parsed.getTime()) ? parsed.toISOString() : new Date().toISOString();
-    }
+    // A row that cannot be dated is left out; dating it "now" would fake a snapshot.
+    const date = new Date(row[0]);
+    if (isNaN(date.getTime())) continue;
+    const isoTimestamp = date.toISOString();
 
     const open = isNaN(Number(row[1])) ? 0 : Math.max(0, Number(row[1]));
     const completed = isNaN(Number(row[2])) ? 0 : Math.max(0, Number(row[2]));

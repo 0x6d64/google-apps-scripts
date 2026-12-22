@@ -29,3 +29,12 @@ test('a renamed Metrics tab is still found by its header when it is first', () =
   w.run('ingestTaskMetrics()');
   assert.equal(w.sheet('Data').rows.length, 3);
 });
+
+test('a row with an unreadable timestamp is left out, not dated now', () => {
+  const w = createWorld({
+    metricsRows: [['timestamp'], [ago(1), 1, 0, 0, 0, 0, 0], ['oops', 9, 0, 0, 0, 0, 0]]
+  });
+  const rows = w.run('getDashboardData()').rows;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0][1], 1);
+});
